@@ -205,3 +205,22 @@ Acceptance adoption requires exact frozen fixture or reviewed correction; never
 refresh expectations to accommodate implementation. Native checks, mutations and
 shared-publication parser regressions remain required. Parent owns independent
 review, downstream SDK archive replay and CI.
+
+## Offline schedule intent
+
+`cargo test --locked --offline --test schedule_process` runs twelve sealed process
+cases, fixture control included. Exact event/policy across restart, idempotent
+cancel, EOF gating, decimal/window/destination policy, input/wire bounds, strict
+input, exclusive creation, private parent, invalid job and failed stdout.
+
+`cargo test --locked --offline --test schedule_storage` runs five Linux storage
+regressions. Staged incomplete create/cancel, directory-inode locking against real
+CLI contenders, corruption, forged/duplicate stored event, symlink/directory/socket/
+FIFO state. Five-second process deadline exposes blocking special-file opens.
+Staged interruption checks commit visibility, not actual power-loss behavior.
+
+SDK replay gates both schedule suites separately. Fifteen mocked Cargo cases
+require seven nonempty successful suites and reject each suite empty/failure.
+Run `python3 -B dev/test-check-sdk.py` after committing, runner archives HEAD.
+Native full/fmt/strict Clippy/build and existing read/publication E2Es remain required.
+Parent owns independent review and actual downstream replay.

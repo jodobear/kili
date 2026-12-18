@@ -27,6 +27,14 @@ JSONL per destination: type, relay, id, outcome, message.
 Outcomes: accepted, rejected, unsent, unknown. Unknown never permits retry.
 Exit 0 iff all accepted; 1 otherwise; 2 invalid usage/input before contact.
 
+schedule create --job PATH --due UNIX_SECONDS --expires UNIX_SECONDS URL [URL ...]
+schedule show --job PATH
+schedule cancel --job PATH
+Linux offline intent only. Private existing parent required; no execution permission.
+Create verifies one pre-signed object through EOF. Same publication input/wire/URL bounds.
+Show prints exact event and policy; cancel durable/idempotent. No path replacement.
+No signing, relay contact, daemon, dispatch or retry. See docs/schedule.md.
+
 verify [--jsonl]: offline signed event verification, no relay access.
 One object through EOF, or one object per LF-delimited line. <=65536 input bytes.
 JSONL indexes start at 1; invalid records exit 1, usage 2, all valid 0.
@@ -63,6 +71,7 @@ impl Args {
             || args == ["req", "--help"]
             || args == ["publish", "--help"]
             || args == ["verify", "--help"]
+            || args == ["schedule", "--help"]
         {
             return Ok(None);
         }
