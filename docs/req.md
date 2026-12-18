@@ -1,5 +1,7 @@
 # Finite req
 
+For `req --live`, see [live contract](live-req.md). This page covers finite mode.
+
 ```text
 applecider-cli req --author HEX --kind 1 --limit N --timeout-ms MS URL [URL ...]
 ```

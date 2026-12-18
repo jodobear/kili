@@ -47,3 +47,22 @@ stdout cleanup; SIGINT cleanup; canonical usage rejection before contact.
 Peers check exact wire filters, count one REQ, observe CLOSE/socket teardown and
 reject a second connection. Existing finite process suite and unchanged E.5
 runner controls remain required. Linux loopback evidence only.
+
+## Record details
+
+Snapshots carry `type`, `revision`, `coalesced`, `coverage` and `events` array.
+Relay updates carry finite report counts plus `terminal` and `eose`. `eose`
+reflects latest SDK outcome, not durable history after subsequent failure.
+`end` is `pending`, `eose`, `timeout`, `closed`, `failure` or `stopped`.
+Intermediate `clean:true` describes evidence so far, never successful process
+completion. Final `stopped` carries `reason`, `clean`, `coverage` and
+`retention_uncertain`. Reasons are `stop`, `eof` or `sources-ended`.
+Errors and SIGINT may end without `stopped`; exit remains 1.
+
+Windows sample SDK state every 10 ms. Timers depend on runtime scheduling;
+initial EOSE timeout is not strict process lifetime. Stop waits for current record
+write, bounded by its 500 ms budget, before retiring owners.
+SDK and network tasks join before return. Tokio stdio uses blocking tasks; an
+idle stdin read or stalled output write can remain blocked until process exit.
+CLI explicitly exits after driver cleanup. Abrupt external termination cannot
+promise graceful protocol cleanup. Runtime evidence covers Linux only.

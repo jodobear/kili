@@ -86,3 +86,13 @@ reject wrong terminals, missing/changed events, missing reports, false clean
 results, wrong exits and unsafe URLs. Synthetic controls also check unchanged
 ready URL argv, output overflow and forced cleanup. These checks establish Linux
 loopback handoff only. They do not establish public-relay or cross-platform behavior.
+
+## Live req
+
+`cargo test --locked --offline --test live_process` checks live CLI process
+acceptance from [live contract](live-req.md). Signed post-EOSE windows, dedup,
+ordering, source sightings, independent timeout, dirty frames, CLOSED/disconnect,
+EOF/stop, invalid stdin, unsafe arguments and broken/blocked stdout. Each peer
+checks wire filters, observes teardown, rejects reconnect. Linux pipe cases use
+closed and unread pipes. SIGINT and 8193 accepted duplicates check shutdown
+and conservative retention uncertainty. Finite suite and E.5 runner remain unchanged.

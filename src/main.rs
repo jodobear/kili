@@ -1,4 +1,5 @@
 mod args;
+mod live;
 
 use applecider::{
     client::FetchEnd,
@@ -37,6 +38,9 @@ fn record(out: &mut impl Write, value: Value) -> Result<(), Error> {
 }
 
 async fn run(args: args::Args) -> Result<bool, Error> {
+    if args.live {
+        return live::run(args).await;
+    }
     let connection = ConnectionConfig {
         websocket: WebSocketConfig {
             max_message_size: 65536,

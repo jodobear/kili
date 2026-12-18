@@ -1,0 +1,232 @@
+use crate::{Error, STORE_CAPACITY, args, record};
+use applecider::{
+    client::{FetchEnd, FetchError, RelayFetch},
+    relay::{Nip01Codec, PoolConfig, WebSocketPool, WebSocketRelayFactory},
+    sdk::{Live, WebSocketClient},
+    store::EventStore,
+    streams::Capacity,
+    transport::{ConnectionConfig, ManagedSocket, WebSocketConfig},
+};
+use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    time::{Instant, timeout},
+};
+
+type Report = RelayFetch<FetchError<Nip01Codec<ManagedSocket>>>;
+struct Source {
+    lease: Option<Live<FetchError<Nip01Codec<ManagedSocket>>>>,
+    report: Option<Report>,
+    end: Option<&'static str>,
+    deadline: Instant,
+    last: Option<Value>,
+}
+impl Source {
+    fn update(&mut self) {
+        if let Some(lease) = &self.lease {
+            let report = lease.report();
+            match report.end {
+                Some(FetchEnd::Closed { .. }) => self.end = Some("closed"),
+                Some(FetchEnd::Failed(_)) => self.end = Some("failure"),
+                None if Instant::now() >= self.deadline => self.end = Some("timeout"),
+                _ => {}
+            }
+            self.report = Some(report);
+            if self.end.is_some() {
+                self.lease = None;
+            }
+        }
+    }
+    fn evidence(&self, url: &str, terminal: bool, uncertain: bool) -> Value {
+        let r = self.report.as_ref();
+        let eose = r.is_some_and(|r| matches!(r.end, Some(FetchEnd::Eose)));
+        let clean = self.end.is_none()
+            && eose
+            && r.is_some_and(|r| {
+                r.invalid == 0
+                    && r.unmatched == 0
+                    && r.undecodable == 0
+                    && r.dropped == 0
+                    && r.future_dated == 0
+            });
+        let end = self.end.unwrap_or(if eose {
+            if terminal { "stopped" } else { "eose" }
+        } else if terminal {
+            "stopped"
+        } else {
+            "pending"
+        });
+        let error = match r.and_then(|r| r.end.as_ref()) {
+            Some(FetchEnd::Closed { message }) => Some(message.clone()),
+            Some(FetchEnd::Failed(e)) => Some(e.to_string()),
+            _ if self.end == Some("timeout") => Some("initial EOSE deadline elapsed".into()),
+            _ if self.end == Some("failure") => Some("live read admission failed".into()),
+            _ => None,
+        };
+        let mut v = json!({"type":"relay", "relay":url, "end":end, "terminal":terminal || self.end.is_some(),
+            "eose":eose, "error":error, "clean":clean, "coverage":"unknown", "retention_uncertain":uncertain});
+        if let Some(r) = r {
+            for (key, value) in [
+                ("accepted", r.accepted),
+                ("invalid", r.invalid),
+                ("unmatched", r.unmatched),
+                ("undecodable", r.undecodable),
+                ("dropped", r.dropped),
+                ("future_dated", r.future_dated),
+                ("id_mismatch", r.id_mismatch),
+                ("id_mismatch_control", r.id_mismatch_control),
+            ] {
+                v[key] = json!(value);
+            }
+        }
+        v
+    }
+}
+async fn write(value: Value) -> Result<(), Error> {
+    let mut bytes = Vec::new();
+    record(&mut bytes, value)?;
+    // Tokio owns blocking stdio work. A stalled pipe must not prevent SDK cleanup.
+    timeout(Duration::from_millis(500), async {
+        let mut out = tokio::io::stdout();
+        out.write_all(&bytes).await?;
+        out.flush().await
+    })
+    .await
+    .map_err(|_| "stdout write deadline elapsed")??;
+    Ok(())
+}
+async fn stop() -> Result<&'static str, Error> {
+    let mut input = tokio::io::stdin();
+    for expected in b"stop\n" {
+        let mut byte = [0];
+        if input.read(&mut byte).await? == 0 {
+            return Ok("eof");
+        }
+        if byte[0] != *expected {
+            return Err("expected stdin stop newline or EOF".into());
+        }
+    }
+    Ok("stop")
+}
+fn uncertain(sources: &[Source]) -> bool {
+    sources
+        .iter()
+        .filter_map(|s| s.report.as_ref())
+        .fold(0usize, |n, r| n.saturating_add(r.accepted))
+        > STORE_CAPACITY
+}
+fn snapshot(page: &applecider::store::Timeline, previous: Option<u64>) -> Value {
+    let events: Vec<_> = page.events.iter().map(|e| e.as_event()).collect();
+    json!({"type":"snapshot", "revision":page.revision, "coalesced":page.revision > previous.unwrap_or(0).saturating_add(1),
+        "coverage":"unknown", "events":events})
+}
+pub async fn run(args: args::Args) -> Result<bool, Error> {
+    let connection = ConnectionConfig {
+        websocket: WebSocketConfig {
+            max_message_size: 65536,
+            max_frame_size: 65536,
+            close_timeout: Duration::from_millis(250),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let (pool, network) = WebSocketPool::new(
+        WebSocketRelayFactory,
+        PoolConfig::default().with_connection_config(connection),
+    )?;
+    let relays = args
+        .urls
+        .iter()
+        .map(|u| pool.relay(u))
+        .collect::<Result<Vec<_>, _>>()?;
+    let store = EventStore::new().with_event_capacity(Capacity::new(STORE_CAPACITY)?);
+    let (client, driver) = WebSocketClient::open(store, Capacity::new(8)?, || 0);
+    let network = tokio::spawn(network);
+    let owner = tokio::spawn(driver);
+    let mut sources = Vec::new();
+    for relay in &relays {
+        let deadline = Instant::now() + Duration::from_millis(args.timeout);
+        let lease = client.follow(relay, args.filter.clone()).await.ok();
+        let end = lease.is_none().then_some("failure");
+        sources.push(Source {
+            lease,
+            report: None,
+            end,
+            deadline,
+            last: None,
+        });
+    }
+    let size = Capacity::new(args.limit)?;
+    let mut revision = None;
+    let result = async {
+        let stop = stop();
+        tokio::pin!(stop);
+        let interrupt = tokio::signal::ctrl_c();
+        tokio::pin!(interrupt);
+        let mut tick = tokio::time::interval(Duration::from_millis(10));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            // Finish each JSONL write before honoring stop. Cancelling write_all
+            // can otherwise leave a partial record followed by successful output.
+            tokio::select! {
+                r = &mut stop => return r,
+                _ = &mut interrupt => return Err("interrupted; requests stopped".into()),
+                _ = tick.tick() => {}
+            }
+            for source in &mut sources {
+                source.update();
+            }
+            let page = client.timeline(&args.filter, size).await?;
+            if revision != Some(page.revision) {
+                write(snapshot(&page, revision)).await?;
+                revision = Some(page.revision);
+            }
+            let uncertain = uncertain(&sources);
+            for (source, url) in sources.iter_mut().zip(&args.urls) {
+                let evidence = source.evidence(url, false, uncertain);
+                if source.last.as_ref() != Some(&evidence) {
+                    write(evidence.clone()).await?;
+                    source.last = Some(evidence);
+                }
+            }
+            if sources.iter().all(|s| s.end.is_some()) {
+                return Ok::<_, Error>("sources-ended");
+            }
+        }
+    }
+    .await;
+    // Always retire both owners, including cancelled or stalled output writes.
+    client.shutdown();
+    let store = owner.await;
+    for source in &mut sources {
+        source.update();
+        source.lease = None;
+    }
+    pool.shutdown();
+    let drained = network.await;
+    let store = store?;
+    drained??;
+    let reason = result?;
+    let uncertain = uncertain(&sources);
+    let page = store.timeline(&args.filter, size);
+    write(snapshot(&page, revision)).await?;
+    for row in &page.events {
+        let event = row.as_event();
+        let seen: Vec<_> = store
+            .seen_on(&event.id)
+            .into_iter()
+            .flatten()
+            .map(|s| s.as_str())
+            .collect();
+        write(json!({"type":"event", "event":event, "sources":seen})).await?;
+    }
+    let mut clean = !uncertain;
+    for (source, url) in sources.iter().zip(&args.urls) {
+        let evidence = source.evidence(url, true, uncertain);
+        clean &= evidence["clean"] == true;
+        write(evidence).await?;
+    }
+    write(json!({"type":"stopped", "reason":reason, "clean":clean, "coverage":"unknown", "retention_uncertain":uncertain})).await?;
+    Ok(clean)
+}

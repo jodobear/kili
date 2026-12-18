@@ -1,6 +1,7 @@
 use applecider::{Filter, relay::RelayIdentity};
 
 pub const HELP: &str = "applecider-cli req --author HEX --kind 1 --limit N --timeout-ms MS URL [URL ...]
+applecider-cli req --live --author HEX --kind 1 --limit N --timeout-ms MS URL [URL ...]
 
 Finite verified kind-1 notes from explicit loopback WebSocket peers.
 All four options required exactly once. No implicit relays or redirects.
@@ -12,13 +13,19 @@ Newest first, ascending ID ties, dedup IDs, limit after filtering.
 Exit 0: clean EOSE, including empty. 2: usage. 1: partial/failure.
 EOSE describes relay termination, never coverage.
 Unlike nak: required bounded filters, loopback only, verified signed events,
-structured source outcomes, no live requests, signing or publication.
+structured source outcomes, no signing or publication.
+--live: bounded JSONL snapshot windows and independent relay updates.
+EOSE stays live. Initial EOSE deadline uses --timeout-ms.
+Stop with stdin stop newline or EOF. Final event records include sources.
+Snapshots may coalesce revisions; coverage always unknown.
+Output writes bounded to 500 ms. Exit 0 requires clean sources on stop.
 
 Example:
   applecider-cli req --author 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798 --kind 1 --limit 20 --timeout-ms 1000 ws://127.0.0.1:7777/
 ";
 
 pub struct Args {
+    pub live: bool,
     pub filter: Filter,
     pub limit: usize,
     pub timeout: u64,
@@ -35,8 +42,16 @@ impl Args {
         }
         let (mut author, mut kind, mut limit, mut timeout) = (None, None, None, None);
         let mut urls = Vec::new();
+        let mut live = false;
         let mut it = args.into_iter().skip(1);
         while let Some(arg) = it.next() {
+            if arg == "--live" {
+                if live {
+                    return Err("duplicate option");
+                }
+                live = true;
+                continue;
+            }
             let slot = match arg.as_str() {
                 "--author" => Some(&mut author),
                 "--kind" => Some(&mut kind),
@@ -89,6 +104,7 @@ impl Args {
             return Err("explicit relay URL required");
         }
         Ok(Some(Self {
+            live,
             filter: Filter {
                 authors: Some(vec![author]),
                 kinds: Some(vec![1]),
