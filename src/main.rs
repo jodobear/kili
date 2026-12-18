@@ -199,8 +199,8 @@ async fn main() {
             2
         }
         Ok(Some(args::Command::Verify { jsonl })) => verify::execute(jsonl).await,
-        Ok(Some(args::Command::Request(args))) if args.publish => publish::execute(args).await,
-        Ok(Some(args::Command::Request(args))) => match run(args).await {
+        Ok(Some(args::Command::Request(args))) if args.publish => publish::execute(*args).await,
+        Ok(Some(args::Command::Request(args))) => match run(*args).await {
             Ok(true) => 0,
             Ok(false) => 1,
             Err(e) => {

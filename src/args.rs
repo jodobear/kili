@@ -39,7 +39,7 @@ Example:
 ";
 
 pub enum Command {
-    Request(Args),
+    Request(Box<Args>),
     Verify { jsonl: bool },
 }
 
@@ -128,14 +128,14 @@ impl Args {
             return Err("explicit relay URL required");
         }
         if publish {
-            return Ok(Some(Command::Request(Self {
+            return Ok(Some(Command::Request(Box::new(Self {
                 live: false,
                 publish,
                 filter: Filter::default(),
                 limit: 1,
                 timeout,
                 urls,
-            })));
+            }))));
         }
         let author = author.ok_or("--author required")?;
         if author.len() != 64
@@ -149,7 +149,7 @@ impl Args {
             return Err("--kind 1 required");
         }
         let limit = number(&limit.ok_or("--limit required")?, 1000)? as usize;
-        Ok(Some(Command::Request(Self {
+        Ok(Some(Command::Request(Box::new(Self {
             live,
             publish,
             filter: Filter {
@@ -161,7 +161,7 @@ impl Args {
             limit,
             timeout,
             urls,
-        })))
+        }))))
     }
 }
 
