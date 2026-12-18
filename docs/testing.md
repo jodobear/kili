@@ -118,3 +118,7 @@ controller forces retirement before releasing apply. Expected counts come from
 signed valid/forged/duplicate frames and actual final store. Valid, invalid,
 duplicate and timeout-boundary cases each fail under worker-spawn execution,
 pass under shared LocalSet execution. No SDK internals or grace sleeps.
+
+SDK replay also runs the CLI binary test target, with its own nonzero success
+check, so SDK retirement regressions cannot be omitted from downstream evidence.
+Fake-Cargo replay controls cover each suite's empty/failure case independently.
