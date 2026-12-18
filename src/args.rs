@@ -1,0 +1,114 @@
+use applecider::{Filter, relay::RelayIdentity};
+
+pub const HELP: &str = "applecider-cli req --author HEX --kind 1 --limit N --timeout-ms MS URL [URL ...]
+
+Finite verified kind-1 notes from explicit loopback WebSocket peers.
+All four options required exactly once. No implicit relays or redirects.
+HEX: 64 lowercase hex digits. N: 1..=1000. MS: 1..=60000.
+URLs: ws://127.0.0.1:PORT/ or ws://[::1]:PORT/, PORT 1..=65535.
+1..=8 distinct URLs. No credentials, paths, queries, fragments, DNS or TLS.
+JSONL stdout: event records then one relay record per source.
+Newest first, ascending ID ties, dedup IDs, limit after filtering.
+Exit 0: clean EOSE, including empty. 2: usage. 1: partial/failure.
+EOSE describes relay termination, never coverage.
+Unlike nak: required bounded filters, loopback only, verified signed events,
+structured source outcomes, no live requests, signing or publication.
+
+Example:
+  applecider-cli req --author 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798 --kind 1 --limit 20 --timeout-ms 1000 ws://127.0.0.1:7777/
+";
+
+pub struct Args {
+    pub filter: Filter,
+    pub limit: usize,
+    pub timeout: u64,
+    pub urls: Vec<String>,
+}
+
+impl Args {
+    pub fn parse(args: Vec<String>) -> Result<Option<Self>, &'static str> {
+        if args == ["--help"] || args == ["-h"] || args == ["req", "--help"] {
+            return Ok(None);
+        }
+        if args.first().map(String::as_str) != Some("req") {
+            return Err("expected req; use --help");
+        }
+        let (mut author, mut kind, mut limit, mut timeout) = (None, None, None, None);
+        let mut urls = Vec::new();
+        let mut it = args.into_iter().skip(1);
+        while let Some(arg) = it.next() {
+            let slot = match arg.as_str() {
+                "--author" => Some(&mut author),
+                "--kind" => Some(&mut kind),
+                "--limit" => Some(&mut limit),
+                "--timeout-ms" => Some(&mut timeout),
+                _ => None,
+            };
+            if let Some(slot) = slot {
+                if slot.is_some() {
+                    return Err("duplicate option");
+                }
+                *slot = Some(it.next().ok_or("missing option value")?);
+            } else {
+                if arg.starts_with('-') {
+                    return Err("unknown option");
+                }
+                let address = arg
+                    .strip_prefix("ws://")
+                    .ok_or("loopback ws URL required")?;
+                let port = address
+                    .strip_prefix("127.0.0.1:")
+                    .or_else(|| address.strip_prefix("[::1]:"))
+                    .and_then(|s| s.strip_suffix('/'))
+                    .ok_or("expected ws://127.0.0.1:PORT/ or ws://[::1]:PORT/")?;
+                number(port, 65535)?;
+                let url = RelayIdentity::try_new(&arg).map_err(|_| "invalid relay URL")?;
+                if urls.iter().any(|s| s == url.as_str()) {
+                    return Err("duplicate relay URL");
+                }
+                urls.push(url.as_str().to_owned());
+                if urls.len() > 8 {
+                    return Err("at most 8 relays");
+                }
+            }
+        }
+        let author = author.ok_or("--author required")?;
+        if author.len() != 64
+            || !author
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err("author must be 64 lowercase hex digits");
+        }
+        if kind.as_deref() != Some("1") {
+            return Err("--kind 1 required");
+        }
+        let limit = number(&limit.ok_or("--limit required")?, 1000)? as usize;
+        let timeout = number(&timeout.ok_or("--timeout-ms required")?, 60000)?;
+        if urls.is_empty() {
+            return Err("explicit relay URL required");
+        }
+        Ok(Some(Self {
+            filter: Filter {
+                authors: Some(vec![author]),
+                kinds: Some(vec![1]),
+                limit: Some(limit),
+                ..Default::default()
+            },
+            limit,
+            timeout,
+            urls,
+        }))
+    }
+}
+
+fn number(s: &str, max: u64) -> Result<u64, &'static str> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("expected positive decimal integer");
+    }
+    let n = s.parse::<u64>().map_err(|_| "integer out of bounds")?;
+    if n == 0 || n > max {
+        return Err("integer out of bounds");
+    }
+    Ok(n)
+}

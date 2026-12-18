@@ -1,3 +1,19 @@
 # applecider-cli
 
-Planning only. See [development process and first caller checks](AGENTS.md).
+Finite verified Nostr note requests through public Applecider SDK APIs.
+Current command uses explicit loopback peers only.
+
+```sh
+cargo build --locked --offline
+target/debug/applecider-cli req --help
+target/debug/applecider-cli req \
+  --author 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798 \
+  --kind 1 --limit 20 --timeout-ms 1000 ws://127.0.0.1:7777/
+```
+
+Offline builds need cached dependencies. Initial cache setup: `cargo fetch --locked`.
+Example needs an independently started loopback Nostr relay.
+
+[Command contract](docs/req.md) covers bounds, JSONL, exits, evidence and omissions.
+[Checks](docs/testing.md) covers process tests and downstream SDK replay.
+[Development rules](AGENTS.md).
