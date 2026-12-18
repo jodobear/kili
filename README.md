@@ -1,7 +1,7 @@
 # applecider-cli
 
 Finite/live verified Nostr requests and pre-signed event publication through public Applecider SDK APIs.
-Current command uses explicit loopback peers only.
+Network commands use explicit loopback peers only. `verify` works offline.
 
 ```sh
 cargo build --locked --offline
@@ -17,5 +17,7 @@ Example needs an independently started loopback Nostr relay.
 [Command contract](docs/req.md) covers bounds, JSONL, exits, evidence and omissions.
 [Live req contract](docs/live-req.md) covers `req --live`, snapshots and stdin stop.
 [Publication contract](docs/publish.md) covers stdin preflight, ACKs and uncertainty.
+[Offline verify](docs/verify.md) covers single-object and streaming JSONL verification,
+public API map and compatibility scope.
 [Checks](docs/testing.md) covers process tests and downstream SDK replay.
 [Development rules](AGENTS.md).

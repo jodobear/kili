@@ -103,9 +103,9 @@ Review regressions additionally cover all truncated stop prefixes, full unread
 stderr with invalid stdin and failed stdout, timely/late EOSE while stdout pipe
 is prefilled, plus normal-drain controls. Linux pipe sizes come from F_GETPIPE_SZ;
 padding is drained separately before JSONL parsing. Each SDK replay runs all of
-`process`, `live_process` and `publish_process`, with separate success/nonzero checks per suite.
+`process`, `live_process`, `publish_process` and `verify_process`, with separate success/nonzero checks per suite.
 
-Run `python3 dev/test-check-sdk.py` for nine fake-Cargo replay controls: all
+Run `python3 dev/test-check-sdk.py` for eleven fake-Cargo replay controls: all
 suites pass, each suite empty, each suite fails. Uses local archived commits;
 no SDK build or network. Real downstream replay remains a separate check.
 Diagnostics wait at most 50 ms per call; unread stderr cannot prevent process
@@ -147,8 +147,8 @@ wrong-ID OK from a later correct ACK, preserve accepted/rejected text and
 argument order, require unknown after silence/disconnect/cancellation, prove
 HTTP 403 unsent, reject input before contact and check EOF gating/teardown.
 Linux failing-output/stderr controls keep success/error exits separate.
-SDK replay now gates `process`, `live_process`, `publish_process` and binary
-unit tests independently. Nine fake-Cargo cases require nonempty success from
+SDK replay now gates `process`, `live_process`, `publish_process`, `verify_process` and binary
+unit tests independently. Eleven fake-Cargo cases require nonempty success from
 each suite and reject each suite's empty/failing result.
 
 Frozen publication runner controls contain twelve groups, including partial
@@ -182,3 +182,26 @@ Current SDK pin: `b2f71b8a948208599e9f2e0fbb74ab01863a9941`.
 Adopts merged pooled-read driver fairness fix. CLI wire/pressure deadlines stay
 unchanged. Independent review, downstream replay and joint integration checks
 remain separate from local publication work.
+
+
+## Offline verification
+
+```sh
+cargo test --locked --offline --test verify_process -- --test-threads=1
+python3 -B dev/test-check-sdk.py
+```
+
+Frozen independent `tests/verify_process.rs` checks seven Linux process cases:
+pretty/single/duplicate records, flush before next input, malformed/UTF-8 recovery,
+every signed-field edit, strict fields/escaped duplicates, exact byte boundaries,
+empty/usage and output failure. Fixture has valid 65527-byte object whose EVENT
+frame would exceed publication limit. Offline verification accepts that object.
+No signing, network or runtime binary override. Tests use Cargo-selected CLI.
+SDK replay requires verify suite separately nonempty/successful; mocked controls
+reject empty and failed verify suites. Existing finite/live/publish gates remain.
+
+See [verify contract](verify.md) for byte/framing/error rules and public API map.
+Acceptance adoption requires exact frozen fixture or reviewed correction; never
+refresh expectations to accommodate implementation. Native checks, mutations and
+shared-publication parser regressions remain required. Parent owns independent
+review, downstream SDK archive replay and CI.
