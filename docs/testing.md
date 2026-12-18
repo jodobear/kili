@@ -28,10 +28,11 @@ stdout failure. Configured stdio cases use spawn plus wait_with_output because
 Tokio Command::output replaces stdout/stderr with pipes.
 Child processes use kill-on-drop on failed checks. Finite command ignores stdin.
 
-SDK replay runs committed process and binary test suites for each SDK:
+SDK replay runs committed process and binary test suites. Current pin first,
+prior comparison revision second:
 
 ```sh
-dev/check-sdk ../rustic-applesauce abca682bb9deedab0e4b907c29dbcd75ecc7df1c
+dev/check-sdk ../rustic-applesauce b2f71b8a948208599e9f2e0fbb74ab01863a9941
 dev/check-sdk ../rustic-applesauce 59b78f4481d059bbb658b520f5ee93cf2a2bac59
 ```
 
@@ -177,5 +178,7 @@ counts, exact argv and cleanup evidence. Existing deadlines: ready 4 seconds,
 operation 700 ms, CLI 8 seconds, relay stop 3 seconds, output 1 MiB per stream.
 Successful cleanup requires reaping and listener refusal. No external contacts.
 
-SDK pin remains unchanged. Independent review, actual downstream candidate
-replay and joint integration checks remain separate from local publication work.
+Current SDK pin: `b2f71b8a948208599e9f2e0fbb74ab01863a9941`.
+Adopts merged pooled-read driver fairness fix. CLI wire/pressure deadlines stay
+unchanged. Independent review, downstream replay and joint integration checks
+remain separate from local publication work.
