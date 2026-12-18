@@ -12,7 +12,7 @@ JSONL stdout: event records then one relay record per source.
 Newest first, ascending ID ties, dedup IDs, limit after filtering.
 Exit 0: clean EOSE, including empty. 2: usage. 1: partial/failure.
 EOSE describes relay termination, never coverage.
-Required bounded filters, loopback only, verified signed events,
+Unlike nak: required bounded filters, loopback only, verified signed events,
 structured source outcomes, no signing.
 --live: bounded JSONL snapshot windows and independent relay updates.
 EOSE stays live. Initial EOSE deadline uses --timeout-ms.
