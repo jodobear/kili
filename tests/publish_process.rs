@@ -117,6 +117,9 @@ async fn correlated_ack_and_uncertainty_in_argument_order() {
         assert_eq!(row["relay"], url);
         assert_eq!(row["id"], event()["id"]);
         assert_eq!(row["outcome"], outcome);
+        if outcome == "unknown" {
+            assert!(row["message"].is_null());
+        }
         if outcome == "accepted" || outcome == "rejected" {
             assert_eq!(
                 row["message"],
@@ -243,6 +246,7 @@ async fn handshake_rejection_is_unsent() {
     task.await.unwrap();
     assert_eq!(code, 1);
     assert_eq!(rows[0]["outcome"], "unsent");
+    assert!(rows[0]["message"].is_null());
 }
 
 #[cfg(unix)]

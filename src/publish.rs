@@ -115,11 +115,15 @@ async fn run(args: args::Args, event: Event) -> Result<bool, Error> {
                     Some(Ok(ack)) => (if ack.accepted { "accepted" } else { "rejected" }, Some(ack.message)),
                     Some(Err(e)) => {
                         let outcome = if matches!(&e, PooledRelayError::Relay(PublishError::Admission(_) | PublishError::CapabilityMissing(_))) { "unsent" } else { "unknown" };
-                        (outcome, Some(e.to_string()))
+                        diagnostic(format_args!("applecider-cli: {:?}", e.to_string()));
+                        (outcome, None)
                     },
                     None => ("unknown", None),
                 },
-                _ = stop => ("unknown", Some("interrupted; publication outcome unknown".into())),
+                _ = stop => {
+                    diagnostic(format_args!("applecider-cli: interrupted; publication outcome unknown"));
+                    ("unknown", None)
+                },
             }
         }
     })).await;
