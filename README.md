@@ -1,6 +1,6 @@
 # applecider-cli
 
-Finite and live verified Nostr note requests through public Applecider SDK APIs.
+Finite/live verified Nostr requests and pre-signed event publication through public Applecider SDK APIs.
 Current command uses explicit loopback peers only.
 
 ```sh
@@ -16,5 +16,6 @@ Example needs an independently started loopback Nostr relay.
 
 [Command contract](docs/req.md) covers bounds, JSONL, exits, evidence and omissions.
 [Live req contract](docs/live-req.md) covers `req --live`, snapshots and stdin stop.
+[Publication contract](docs/publish.md) covers stdin preflight, ACKs and uncertainty.
 [Checks](docs/testing.md) covers process tests and downstream SDK replay.
 [Development rules](AGENTS.md).

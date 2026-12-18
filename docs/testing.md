@@ -101,10 +101,10 @@ and conservative retention uncertainty. Finite suite and E.5 runner remain uncha
 Review regressions additionally cover all truncated stop prefixes, full unread
 stderr with invalid stdin and failed stdout, timely/late EOSE while stdout pipe
 is prefilled, plus normal-drain controls. Linux pipe sizes come from F_GETPIPE_SZ;
-padding is drained separately before JSONL parsing. Each SDK replay runs both
-`process` and `live_process`, with separate success/nonzero checks per suite.
+padding is drained separately before JSONL parsing. Each SDK replay runs all of
+`process`, `live_process` and `publish_process`, with separate success/nonzero checks per suite.
 
-Run `python3 dev/test-check-sdk.py` for seven fake-Cargo replay controls: all
+Run `python3 dev/test-check-sdk.py` for nine fake-Cargo replay controls: all
 suites pass, each suite empty, each suite fails. Uses local archived commits;
 no SDK build or network. Real downstream replay remains a separate check.
 Diagnostics wait at most 50 ms per call; unread stderr cannot prevent process
@@ -128,3 +128,54 @@ Noisy sibling regression sends verified duplicate frames while stdout stays full
 Silent source must time out and stop must retire live source before drain.
 Final live source remains independently clean with duplicate count greater than
 one, exact retained note and source sighting.
+
+
+## Pre-signed publication
+
+```sh
+cargo test --locked --offline --test publish_process
+python3 -B dev/test-check-publish.py
+python3 -O -B dev/test-check-publish.py
+python3 -B dev/test-check-sdk.py
+```
+
+Seven native publication process tests cover [command contract](publish.md).
+Fixed signed fixture comes from `dev/publish.pinned.json`. Native tests use
+owned loopback peers, verify exact outbound EVENT, distinguish malformed and
+wrong-ID OK from a later correct ACK, preserve accepted/rejected text and
+argument order, require unknown after silence/disconnect/cancellation, prove
+HTTP 403 unsent, reject input before contact and check EOF gating/teardown.
+Linux failing-output/stderr controls keep success/error exits separate.
+SDK replay now gates `process`, `live_process`, `publish_process` and binary
+unit tests independently. Nine fake-Cargo cases require nonempty success from
+each suite and reject each suite's empty/failing result.
+
+Frozen publication runner controls contain twelve groups, including partial
+stdin delivery, short writes and write/flush/close errors. Existing
+`dev/check-relay` owns supervision; no second supervisor. Controls run in native
+CI without products or sockets. All expectations and fixture bytes stay fixed.
+
+After building trusted CLI and relay binaries:
+
+```sh
+export TMPDIR="$HOME/.cache/tmp" TMP="$HOME/.cache/tmp" TEMP="$HOME/.cache/tmp"
+CLI_BIN="$PWD/target/debug/applecider-cli"
+RELAY_BIN="$(cd ../applecider-dev-relay && pwd)/target/debug/applecider-dev-relay"
+python3 -B dev/check-publish \
+  --cli "$CLI_BIN" --cli-sha256 "$(sha256sum "$CLI_BIN" | cut -d ' ' -f1)" \
+  --relay "$RELAY_BIN" --relay-sha256 "$(sha256sum "$RELAY_BIN" | cut -d ' ' -f1)" \
+  --out "$HOME/.cache/tmp/check-publish-run-1"
+```
+
+Use fresh output directory. Runner verifies binary and pinned fixture hashes
+before startup. Twenty-one cases cover acceptance/rejection/lost reply/silence,
+mixed destinations, HTTP rejection, input invalidity, total-input limits and
+actual SDK EVENT sizes 65536/65537. Complete stdin write/flush/close required;
+broken delivery fails even if child otherwise returns expected exit 2. This
+proves parent delivery, not child consumption. Transcripts retain receipt/ACK
+counts, exact argv and cleanup evidence. Existing deadlines: ready 4 seconds,
+operation 700 ms, CLI 8 seconds, relay stop 3 seconds, output 1 MiB per stream.
+Successful cleanup requires reaping and listener refusal. No external contacts.
+
+SDK pin remains unchanged. Independent review, actual downstream candidate
+replay and joint integration checks remain separate from local publication work.

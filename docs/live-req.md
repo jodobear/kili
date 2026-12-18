@@ -80,7 +80,7 @@ clean evidence or enter retained results. Timely EOSE disables initial deadline
 and keeps lease live through blocked stdout. Stop retires leases independently
 of output, while pending record must finish or fail before successful output.
 
-SDK replay automatically runs both `process` and `live_process`. Each suite must
+SDK replay automatically runs `process`, `live_process` and `publish_process`. Each suite must
 succeed and report a nonzero passing count. Missing/empty suites fail closed.
 
 ## Report retirement ordering
