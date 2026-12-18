@@ -102,3 +102,10 @@ stderr with invalid stdin and failed stdout, timely/late EOSE while stdout pipe
 is prefilled, plus normal-drain controls. Linux pipe sizes come from F_GETPIPE_SZ;
 padding is drained separately before JSONL parsing. Each SDK replay runs both
 `process` and `live_process`, with separate success/nonzero checks per suite.
+
+Run `python3 dev/test-check-sdk.py` for five fake-Cargo replay controls: both
+suites pass, either suite empty, either suite fails. Uses local archived commits;
+no SDK build or network. Real downstream replay remains a separate check.
+Diagnostics wait at most 50 ms per call; unread stderr cannot prevent process
+exit. SDK lease-monitor and control tasks join before SDK/network teardown.
+Blocked OS stdio work may remain until explicit process exit, as above.
