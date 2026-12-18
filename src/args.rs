@@ -27,9 +27,21 @@ JSONL per destination: type, relay, id, outcome, message.
 Outcomes: accepted, rejected, unsent, unknown. Unknown never permits retry.
 Exit 0 iff all accepted; 1 otherwise; 2 invalid usage/input before contact.
 
+verify [--jsonl]: offline signed event verification, no relay access.
+One object through EOF, or one object per LF-delimited line. <=65536 input bytes.
+JSONL indexes start at 1; invalid records exit 1, usage 2, all valid 0.
+SDK verifies original fields; no signing or field normalization.
+Examples: applecider-cli verify < event.json
+          applecider-cli verify --jsonl < events.jsonl
+
 Example:
   applecider-cli req --author 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798 --kind 1 --limit 20 --timeout-ms 1000 ws://127.0.0.1:7777/
 ";
+
+pub enum Command {
+    Request(Args),
+    Verify { jsonl: bool },
+}
 
 pub struct Args {
     pub live: bool,
@@ -41,17 +53,25 @@ pub struct Args {
 }
 
 impl Args {
-    pub fn parse(args: Vec<String>) -> Result<Option<Self>, &'static str> {
+    pub fn parse(args: Vec<String>) -> Result<Option<Command>, &'static str> {
         if args == ["--help"]
             || args == ["-h"]
             || args == ["req", "--help"]
             || args == ["publish", "--help"]
+            || args == ["verify", "--help"]
         {
             return Ok(None);
         }
+        if args.first().map(String::as_str) == Some("verify") {
+            return match args.as_slice() {
+                [_] => Ok(Some(Command::Verify { jsonl: false })),
+                [_, flag] if flag == "--jsonl" => Ok(Some(Command::Verify { jsonl: true })),
+                _ => Err("expected verify [--jsonl]; use --help"),
+            };
+        }
         let publish = args.first().map(String::as_str) == Some("publish");
         if !publish && args.first().map(String::as_str) != Some("req") {
-            return Err("expected req or publish; use --help");
+            return Err("expected req, publish or verify; use --help");
         }
         let (mut author, mut kind, mut limit, mut timeout) = (None, None, None, None);
         let mut urls = Vec::new();
@@ -108,14 +128,14 @@ impl Args {
             return Err("explicit relay URL required");
         }
         if publish {
-            return Ok(Some(Self {
+            return Ok(Some(Command::Request(Self {
                 live: false,
                 publish,
                 filter: Filter::default(),
                 limit: 1,
                 timeout,
                 urls,
-            }));
+            })));
         }
         let author = author.ok_or("--author required")?;
         if author.len() != 64
@@ -129,7 +149,7 @@ impl Args {
             return Err("--kind 1 required");
         }
         let limit = number(&limit.ok_or("--limit required")?, 1000)? as usize;
-        Ok(Some(Self {
+        Ok(Some(Command::Request(Self {
             live,
             publish,
             filter: Filter {
@@ -141,7 +161,7 @@ impl Args {
             limit,
             timeout,
             urls,
-        }))
+        })))
     }
 }
 

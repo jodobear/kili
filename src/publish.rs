@@ -8,7 +8,7 @@ use applecider::{
     transport::{ConnectionConfig, WebSocketConfig},
 };
 use futures::{FutureExt, StreamExt, future::join_all};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 
@@ -34,26 +34,7 @@ async fn input() -> Result<Event, Error> {
     if oversized {
         return Err("stdin exceeds 65536 bytes".into());
     }
-    // SDK decoder rejects repeated known fields, including escaped aliases.
-    let event: Event = serde_json::from_slice(&bytes)?;
-    let value: Value = serde_json::from_slice(&bytes)?;
-    let object = value.as_object().ok_or("expected event object")?;
-    if object.len() != 7
-        || object.keys().any(|key| {
-            ![
-                "id",
-                "pubkey",
-                "created_at",
-                "kind",
-                "tags",
-                "content",
-                "sig",
-            ]
-            .contains(&key.as_str())
-        })
-    {
-        return Err("expected original seven event fields only".into());
-    }
+    let event = crate::event::parse(&bytes)?;
     VerifiedEvent::try_from(event.clone())?;
     // Use exactly the public encoder used by the pinned SDK send path.
     if ClientMessage::Event(event.clone()).to_json()?.len() > 65536 {
