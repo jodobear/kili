@@ -1,0 +1,17 @@
+[package]
+name = "applecider-cli"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+publish = false
+
+[dependencies]
+applecider = { git = "https://github.com/jodobear/rustic-applesauce", rev = "abca682bb9deedab0e4b907c29dbcd75ecc7df1c" }
+futures = "0.3"
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["net", "process", "io-util"] }
+tokio-tungstenite = "0.30"
+nostr = { version = "=0.45.11", default-features = false, features = ["std", "os-rng"] }
