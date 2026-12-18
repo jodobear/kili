@@ -86,6 +86,10 @@ async fn peer(events: Vec<Value>, end: &'static str) -> (String, tokio::task::Jo
                 ))
                 .await
                 .unwrap(),
+            "controls" => ws
+                .send(Message::text(json!(["CLOSED", id, CONTROLS]).to_string()))
+                .await
+                .unwrap(),
             "disconnect" => {
                 ws.close(None).await.unwrap();
                 return;
@@ -364,4 +368,167 @@ async fn sigint_stops_active_request_and_exits() {
             .contains("interrupted")
     );
     peer.await.unwrap();
+}
+
+const CONTROLS: &str =
+    "literal \\u007f \\n \\u001b ESC\u{1b} DEL\u{7f} C1\u{80}\u{85}\u{9b}\u{9f} café 雪 🦀";
+fn controlled_note() -> Value {
+    let keys = Keys::new(SecretKey::from_hex(&format!("{:064x}", 1)).unwrap());
+    serde_json::to_value(
+        EventBuilder::new(Kind::TextNote, CONTROLS)
+            .tags([Tag::parse(["t", CONTROLS]).unwrap()])
+            .custom_created_at(Timestamp::from_secs(10))
+            .finalize(&keys)
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn controls_escape_on_wire_without_changing_signed_events_or_reasons() {
+    for end in ["eose", "controls"] {
+        let event = controlled_note();
+        let (url, task) = peer(vec![event.clone()], end).await;
+        let out = timeout(Duration::from_secs(5), command(&args(&[url], 1)).output())
+            .await
+            .unwrap()
+            .unwrap();
+        task.await.unwrap();
+        assert_eq!(out.status.code(), Some(if end == "eose" { 0 } else { 1 }));
+        let text = String::from_utf8(out.stdout).unwrap();
+        let rows: Vec<Value> = text
+            .lines()
+            .map(|s| serde_json::from_str(s).unwrap())
+            .collect();
+        assert_eq!(rows[0]["event"], event);
+        assert_eq!(
+            rows[1]["end"],
+            if end == "eose" { "eose" } else { "closed" }
+        );
+        if end == "controls" {
+            assert_eq!(rows[1]["error"], CONTROLS);
+        }
+        assert!(!text.as_bytes().contains(&0x7f), "raw DEL");
+        assert!(
+            text.chars().all(|c| c == '\n' || !c.is_control()),
+            "raw terminal control"
+        );
+        assert!(text.contains("café 雪 🦀"), "ordinary Unicode preserved");
+        assert!(text.contains(r"\\u007f"), "literal escape preserved");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn invalid_utf8_argument_is_usage_without_contact() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/", listener.local_addr().unwrap());
+    let mut cmd = command(&args(&[url], 1));
+    cmd.arg(OsString::from_vec(vec![0xff]));
+    let out = timeout(
+        Duration::from_secs(5),
+        cmd.spawn().unwrap().wait_with_output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "applecider-cli: arguments must be valid UTF-8\n"
+    );
+    assert!(
+        timeout(Duration::from_millis(50), listener.accept())
+            .await
+            .is_err()
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn failed_stderr_preserves_usage_and_output_error_codes() {
+    let a = vec!["req".into(), "bad".into()];
+    let control = command(&a).output().await.unwrap();
+    assert_eq!(control.status.code(), Some(2));
+    assert!(!control.stderr.is_empty());
+    let mut cmd = command(&a);
+    cmd.stderr(
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap(),
+    );
+    let out = timeout(
+        Duration::from_secs(5),
+        cmd.spawn().unwrap().wait_with_output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+
+    let (url, task) = peer(vec![note("output failure", 1)], "eose").await;
+    let mut cmd = command(&args(&[url], 1));
+    for stream in [true, false] {
+        let full = std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        if stream {
+            cmd.stdout(full);
+        } else {
+            cmd.stderr(full);
+        }
+    }
+    let out = timeout(
+        Duration::from_secs(5),
+        cmd.spawn().unwrap().wait_with_output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    task.await.unwrap();
+    assert_eq!(out.status.code(), Some(1));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn failed_stderr_keeps_clean_and_partial_jsonl() {
+    for end in ["eose", "controls"] {
+        let event = note("stderr failure", 1);
+        let (url, task) = peer(vec![event.clone()], end).await;
+        let mut cmd = command(&args(&[url], 1));
+        cmd.stderr(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .unwrap(),
+        );
+        let out = timeout(
+            Duration::from_secs(5),
+            cmd.spawn().unwrap().wait_with_output(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        task.await.unwrap();
+        assert_eq!(out.status.code(), Some(if end == "eose" { 0 } else { 1 }));
+        let text = String::from_utf8(out.stdout).unwrap();
+        let rows: Vec<Value> = text
+            .lines()
+            .map(|s| serde_json::from_str(s).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["event"], event);
+        assert_eq!(
+            rows[1]["end"],
+            if end == "eose" { "eose" } else { "closed" }
+        );
+        if end == "controls" {
+            assert_eq!(rows[1]["error"], CONTROLS);
+        }
+    }
 }

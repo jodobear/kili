@@ -21,7 +21,16 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 const STORE_CAPACITY: usize = 8192;
 
 fn record(out: &mut impl Write, value: Value) -> Result<(), Error> {
-    serde_json::to_writer(&mut *out, &value)?;
+    // Escape serialized characters, never decoded string contents. Literal
+    // backslash sequences and signed event fields keep their exact JSON values.
+    let encoded = serde_json::to_string(&value)?;
+    let mut start = 0;
+    for (index, ch) in encoded.char_indices().filter(|(_, ch)| ch.is_control()) {
+        out.write_all(&encoded.as_bytes()[start..index])?;
+        write!(out, "\\u{:04x}", ch as u32)?;
+        start = index + ch.len_utf8();
+    }
+    out.write_all(&encoded.as_bytes()[start..])?;
     writeln!(out)?;
     out.flush()?;
     Ok(())
@@ -136,25 +145,39 @@ async fn run(args: args::Args) -> Result<bool, Error> {
             }
         };
         if value["clean"] != true || retention_uncertain {
-            eprintln!(
+            diagnostic(format_args!(
                 "applecider-cli: partial source {}",
                 serde_json::to_string(url)?
-            );
+            ));
         }
         record(&mut out, value)?;
     }
     Ok(clean)
 }
 
+fn diagnostic(message: std::fmt::Arguments<'_>) {
+    // Diagnostics are best effort. A failed stderr must not replace the
+    // operation's exit code or prevent remaining JSONL records.
+    let _ = writeln!(io::stderr().lock(), "{message}");
+}
+
 #[tokio::main(worker_threads = 2)]
 async fn main() {
-    let code = match args::Args::parse(std::env::args().skip(1).collect()) {
+    let parsed = std::env::args_os()
+        .skip(1)
+        .map(|arg| {
+            arg.into_string()
+                .map_err(|_| "arguments must be valid UTF-8")
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .and_then(args::Args::parse);
+    let code = match parsed {
         Ok(None) => match io::stdout().write_all(args::HELP.as_bytes()) {
             Ok(()) => 0,
             Err(_) => 1,
         },
         Err(e) => {
-            eprintln!("applecider-cli: {e}");
+            diagnostic(format_args!("applecider-cli: {e}"));
             2
         }
         Ok(Some(args)) => match run(args).await {
@@ -162,7 +185,7 @@ async fn main() {
             Ok(false) => 1,
             Err(e) => {
                 // Debug string escaping prevents untrusted terminal controls.
-                eprintln!("applecider-cli: {:?}", e.to_string());
+                diagnostic(format_args!("applecider-cli: {:?}", e.to_string()));
                 1
             }
         },
