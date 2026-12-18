@@ -2,6 +2,8 @@
 
 Use Applecider's [incremental delivery](https://github.com/jodobear/rustic-applesauce/blob/master/docs/PRODUCT.md#incremental-delivery), [review](https://github.com/jodobear/rustic-applesauce/blob/master/CONTRIBUTING.md#review), [checks](https://github.com/jodobear/rustic-applesauce/blob/master/CONTRIBUTING.md#checks) and [evidence](https://github.com/jodobear/rustic-applesauce/blob/master/CONTRIBUTING.md#evidence-and-links) rules.
 
+Recurring-failure prevention ownership follows [Applecider's working rules](https://github.com/jodobear/rustic-applesauce/blob/master/AGENTS.md#while-working).
+
 ## Executable checks
 
 Use [executable behavior](https://github.com/jodobear/rustic-applesauce/blob/master/docs/TESTING.md#executable-behavior) for acceptance and independent expectations. Local commands and case coverage live in [docs/testing.md](docs/testing.md).
