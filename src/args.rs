@@ -12,7 +12,7 @@ JSONL stdout: event records then one relay record per source.
 Newest first, ascending ID ties, dedup IDs, limit after filtering.
 Exit 0: clean EOSE, including empty. 2: usage. 1: partial/failure.
 EOSE describes relay termination, never coverage.
-Unlike nak: required bounded filters, loopback only, verified signed events,
+Required bounded filters, loopback only, verified signed events,
 structured source outcomes, no signing.
 --live: bounded JSONL snapshot windows and independent relay updates.
 EOSE stays live. Initial EOSE deadline uses --timeout-ms.
@@ -31,6 +31,9 @@ verify [--jsonl]: offline signed event verification, no relay access.
 One object through EOF, or one object per LF-delimited line. <=65536 input bytes.
 JSONL indexes start at 1; invalid records exit 1, usage 2, all valid 0.
 SDK verifies original fields; no signing or field normalization.
+APIs: req=WebSocketClient::refresh; --live=WebSocketClient::follow.
+publish=pooled publish_with_timeout; verify=VerifiedEvent::try_from.
+Nak-style scripts need these flags/JSONL; no drop-in compatibility claim.
 Examples: applecider-cli verify < event.json
           applecider-cli verify --jsonl < events.jsonl
 
