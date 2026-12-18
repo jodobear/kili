@@ -103,8 +103,8 @@ is prefilled, plus normal-drain controls. Linux pipe sizes come from F_GETPIPE_S
 padding is drained separately before JSONL parsing. Each SDK replay runs both
 `process` and `live_process`, with separate success/nonzero checks per suite.
 
-Run `python3 dev/test-check-sdk.py` for five fake-Cargo replay controls: both
-suites pass, either suite empty, either suite fails. Uses local archived commits;
+Run `python3 dev/test-check-sdk.py` for seven fake-Cargo replay controls: all
+suites pass, each suite empty, each suite fails. Uses local archived commits;
 no SDK build or network. Real downstream replay remains a separate check.
 Diagnostics wait at most 50 ms per call; unread stderr cannot prevent process
 exit. SDK lease-monitor and control tasks join before SDK/network teardown.
@@ -122,3 +122,8 @@ pass under shared LocalSet execution. No SDK internals or grace sleeps.
 SDK replay also runs the CLI binary test target, with its own nonzero success
 check, so SDK retirement regressions cannot be omitted from downstream evidence.
 Fake-Cargo replay controls cover each suite's empty/failure case independently.
+
+Noisy sibling regression sends verified duplicate frames while stdout stays full.
+Silent source must time out and stop must retire live source before drain.
+Final live source remains independently clean with duplicate count greater than
+one, exact retained note and source sighting.
