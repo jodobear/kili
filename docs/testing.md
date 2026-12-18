@@ -96,3 +96,9 @@ EOF/stop, invalid stdin, unsafe arguments and broken/blocked stdout. Each peer
 checks wire filters, observes teardown, rejects reconnect. Linux pipe cases use
 closed and unread pipes. SIGINT and 8193 accepted duplicates check shutdown
 and conservative retention uncertainty. Finite suite and E.5 runner remain unchanged.
+
+Review regressions additionally cover all truncated stop prefixes, full unread
+stderr with invalid stdin and failed stdout, timely/late EOSE while stdout pipe
+is prefilled, plus normal-drain controls. Linux pipe sizes come from F_GETPIPE_SZ;
+padding is drained separately before JSONL parsing. Each SDK replay runs both
+`process` and `live_process`, with separate success/nonzero checks per suite.

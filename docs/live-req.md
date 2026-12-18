@@ -66,3 +66,19 @@ SDK and network tasks join before return. Tokio stdio uses blocking tasks; an
 idle stdin read or stalled output write can remain blocked until process exit.
 CLI explicitly exits after driver cleanup. Abrupt external termination cannot
 promise graceful protocol cleanup. Runtime evidence covers Linux only.
+
+## Review regressions
+
+Empty stdin EOF remains clean after EOSE. EOF after any nonempty prefix of
+`stop\n` fails exit 1. Diagnostics have bounded best-effort delivery even when
+stderr pipe stays full and unread. No input bytes enter diagnostics.
+
+Each source owns an independent initial EOSE deadline, driven alongside SDK
+report changes. Stdout backpressure, snapshot sampling and sibling work cannot
+extend it. Deadline drops that source lease; late EOSE/events cannot restore
+clean evidence or enter retained results. Timely EOSE disables initial deadline
+and keeps lease live through blocked stdout. Stop retires leases independently
+of output, while pending record must finish or fail before successful output.
+
+SDK replay automatically runs both `process` and `live_process`. Each suite must
+succeed and report a nonzero passing count. Missing/empty suites fail closed.
