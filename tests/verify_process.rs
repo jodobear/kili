@@ -268,11 +268,11 @@ async fn byte_limit_includes_whitespace_excludes_lf_not_cr() {
     let r = rows(&run(&["verify", "--jsonl"], stream.as_bytes()).await, 1);
     exact_count(&r, 5);
     check(&r[0], 1, Some(&id(&boundary)), None);
-    for i in 1..3 {
-        check(&r[i], i + 1, None, Some("too-large"));
+    for (i, row) in r.iter().enumerate().take(3).skip(1) {
+        check(row, i + 1, None, Some("too-large"));
     }
-    for i in 3..5 {
-        check(&r[i], i + 1, Some(&id(NOTE_60)), None);
+    for (i, row) in r.iter().enumerate().take(5).skip(3) {
+        check(row, i + 1, Some(&id(NOTE_60)), None);
     }
 }
 
