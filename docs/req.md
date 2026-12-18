@@ -6,7 +6,8 @@ applecider-cli req --author HEX --kind 1 --limit N --timeout-ms MS URL [URL ...]
 
 All four options required exactly once. Options may appear between URLs.
 Unknown flags, missing values, repeated options and duplicate canonical URLs fail
-before any connection. No stdin filters, config files or ambient destinations.
+before any connection. Non-UTF-8 OS arguments also fail before contact with
+generic diagnostic and exit 2. No stdin filters, config files or ambient destinations.
 `--help`, `-h` and `req --help` print stable help, exit 0.
 
 | Input | Accepted |
@@ -35,7 +36,14 @@ Each process starts with an empty store. No persistence.
 Stdout contains JSONL only. Each record flushes before next record.
 CLI waits for every source to end before writing sorted events, then writes
 one relay record per URL in argument order. Content remains JSON escaped.
+JSONL escapes C0 controls, DEL and C1 controls. Only record-separating newlines
+remain raw. JSON decoding restores exact event content, tags, signed fields and
+diagnostic strings, including literal backslash sequences. Ordinary Unicode stays
+UTF-8. CLI changes serialization spelling only, never signed event values.
 Stderr contains human diagnostics; untrusted text cannot inject raw terminal controls.
+Stderr writes are best effort. A write failure keeps operation's exit code and
+does not suppress valid partial JSONL. Usage stays 2; runtime/output errors stay 1;
+clean results stay 0.
 
 Event record:
 

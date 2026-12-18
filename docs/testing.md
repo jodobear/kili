@@ -15,11 +15,17 @@ Keep each checkout's `CARGO_TARGET_DIR` separate.
 
 `tests/process.rs` starts real CLI processes and independent owned loopback
 WebSocket peers. No public relay, nested Cargo build or external evaluator.
-10 Linux cases cover immediate signed events, empty EOSE, dedup and ordering,
+14 Linux cases cover immediate signed events, empty EOSE, dedup and ordering,
 post-filter limits, forged/unmatched/undecodable events, separate clean and
 timed-out sources, CLOSED/disconnect, validation before contact, help,
 broken stdout, redirects and SIGINT cleanup. SIGINT case requires Unix `kill`;
-other platforms run nine. Peers observe socket teardown under deadlines.
+non-Linux Unix runs eleven, other platforms ten. Peers observe socket teardown under deadlines.
+Additional regressions check JSONL bytes and exact decoded signed events,
+tags and CLOSED reasons with ESC, DEL, C1, literal backslashes and Unicode.
+Linux cases reject raw invalid UTF-8 arguments without contact and exercise
+/dev/full stderr alongside writable-stderr controls, clean/partial JSONL and
+stdout failure. Configured stdio cases use spawn plus wait_with_output because
+Tokio Command::output replaces stdout/stderr with pipes.
 Child processes use kill-on-drop on failed checks. Finite command ignores stdin.
 
 SDK replay runs unchanged committed process cases twice:
