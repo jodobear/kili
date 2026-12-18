@@ -45,3 +45,44 @@ when evidence must survive. Commit tests before replay, since runner uses HEAD.
 
 No proof, performance, live-network, Windows or IPv6 runtime claim from Linux
 loopback results. Parent review and integration remain separate.
+
+## CLI and development relay
+
+`dev/check-relay` uses Python 3 stdlib and explicit CLI/relay binaries. No builds,
+public relays or added packages. Supply trusted binaries and SHA256 digests.
+The supplied scenario must match `../applecider-dev-relay/scenarios/read.json`
+with SHA256 `b36852edf50c34ddfdf91790034e11c2515e005ed107b0fa84e63db1d5420f5a`.
+Runner checks all hashes before starting either binary. Example after building
+both tools into their respective `target` directories:
+
+```sh
+export TMPDIR="$HOME/.cache/tmp" TMP="$HOME/.cache/tmp" TEMP="$HOME/.cache/tmp"
+python3 dev/test-check-relay.py
+CLI_BIN="$PWD/target/debug/applecider-cli"
+RELAY_BIN="$(cd ../applecider-dev-relay && pwd)/target/debug/applecider-dev-relay"
+dev/check-relay \
+  --cli "$CLI_BIN" --cli-sha256 "$(sha256sum "$CLI_BIN" | cut -d ' ' -f1)" \
+  --relay "$RELAY_BIN" --relay-sha256 "$(sha256sum "$RELAY_BIN" | cut -d ' ' -f1)" \
+  --scenario "$PWD/../applecider-dev-relay/scenarios/read.json" \
+  --out "$HOME/.cache/tmp/check-relay-run-1"
+```
+
+Use a new output directory for each run. Output must live below
+`$HOME/.cache/tmp`. Runner preserves process transcripts, argv, exit/cleanup
+status and `summary.json`. Stdout prints deterministic case summaries without
+ports, PIDs or timings. Add `--case interrupted` for focused disconnect replay;
+`--case empty` checks its nearest clean control. Full run includes exact ready
+URL handoff unchanged, repeated signed duplicates reduced to one event,
+cross-source duplicates, clean plus silent source with partial results,
+disconnect retaining its event and empty EOSE. Signed event fields and source
+lists must match exactly. Disconnect requires `failure`, never `closed`.
+Development relay cannot script CLOSED; native process tests cover actual CLOSED.
+
+Ready deadline is 4 seconds, CLI exit deadline 8 seconds, relay stop deadline
+3 seconds. Each stdout/stderr stream has a 1 MiB cap. Failed deadlines/output
+limits fail the case; cleanup still terminates and reaps children. Successful
+cleanup requires relay exit 0 and listener refusal after stop. Oracle controls
+reject wrong terminals, missing/changed events, missing reports, false clean
+results, wrong exits and unsafe URLs. Synthetic controls also check unchanged
+ready URL argv, output overflow and forced cleanup. These checks establish Linux
+loopback handoff only. They do not establish public-relay or cross-platform behavior.
