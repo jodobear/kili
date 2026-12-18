@@ -28,14 +28,14 @@ else:
  print(f'test result: ok. {n} passed; 0 failed;')
 ''')
             cargo.chmod(0o755)
-            for case in ['ok','process-empty','live_process-empty','process-fail','live_process-fail','publish_process-empty','publish_process-fail','verify_process-empty','verify_process-fail','unit-empty','unit-fail']:
+            for case in ['ok','process-empty','live_process-empty','process-fail','live_process-fail','publish_process-empty','publish_process-fail','verify_process-empty','verify_process-fail','schedule_process-empty','schedule_process-fail','schedule_storage-empty','schedule_storage-fail','unit-empty','unit-fail']:
                 with self.subTest(case=case):
                     calls=work/"calls"
                     calls.write_text('')
                     env=dict(os.environ,PATH=str(work)+os.pathsep+os.environ['PATH'],CASE=case,CALLS=str(calls))
                     result=subprocess.run([str(ROOT/'dev/check-sdk'),str(ROOT.parent/'rustic-applesauce'),PIN],env=env,capture_output=True,timeout=30)
                     self.assertEqual(result.returncode==0,case=='ok',result.stdout+result.stderr)
-                    self.assertEqual(calls.read_text().splitlines(), ['process'] if case.startswith('process-') else ['process','live_process'] if case.startswith('live_process-') else ['process','live_process','publish_process'] if case.startswith('publish_process-') else ['process','live_process','publish_process','verify_process'] if case.startswith('verify_process-') else ['process','live_process','publish_process','verify_process','unit'])
+                    self.assertEqual(calls.read_text().splitlines(), ['process'] if case.startswith('process-') else ['process','live_process'] if case.startswith('live_process-') else ['process','live_process','publish_process'] if case.startswith('publish_process-') else ['process','live_process','publish_process','verify_process'] if case.startswith('verify_process-') else ['process','live_process','publish_process','verify_process','schedule_process'] if case.startswith('schedule_process-') else ['process','live_process','publish_process','verify_process','schedule_process','schedule_storage'] if case.startswith('schedule_storage-') else ['process','live_process','publish_process','verify_process','schedule_process','schedule_storage','unit'])
 
 if __name__ == '__main__':
     unittest.main()

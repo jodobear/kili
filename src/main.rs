@@ -2,6 +2,8 @@ mod args;
 mod event;
 mod live;
 mod publish;
+#[cfg(target_os = "linux")]
+mod schedule;
 mod verify;
 
 use applecider::{
@@ -197,6 +199,18 @@ async fn main() {
         Err(e) => {
             diagnostic(format_args!("applecider-cli: {e}"));
             2
+        }
+        Ok(Some(args::Command::Schedule(args))) => {
+            #[cfg(target_os = "linux")]
+            {
+                schedule::execute(args).await
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = args;
+                diagnostic(format_args!("applecider-cli: schedule requires Linux"));
+                2
+            }
         }
         Ok(Some(args::Command::Verify { jsonl })) => verify::execute(jsonl).await,
         Ok(Some(args::Command::Request(args))) if args.publish => publish::execute(*args).await,
