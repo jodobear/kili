@@ -28,7 +28,7 @@ stdout failure. Configured stdio cases use spawn plus wait_with_output because
 Tokio Command::output replaces stdout/stderr with pipes.
 Child processes use kill-on-drop on failed checks. Finite command ignores stdin.
 
-SDK replay runs unchanged committed process cases twice:
+SDK replay runs committed process and binary test suites for each SDK:
 
 ```sh
 dev/check-sdk ../rustic-applesauce abca682bb9deedab0e4b907c29dbcd75ecc7df1c
@@ -37,7 +37,8 @@ dev/check-sdk ../rustic-applesauce 59b78f4481d059bbb658b520f5ee93cf2a2bac59
 
 Runner prints app and SDK SHAs, archives both commits into temporary dirs,
 changes dependency to archived SDK only, checks Cargo metadata selected that
-copy, then runs locked offline process suite. Zero passing tests fail runner.
+copy, then runs locked offline process and binary suites. Each suite needs a
+nonzero passing count. Failed or empty suites fail runner.
 Current app pin and either checkout stay untouched. Each replay owns its target.
 Runner uses Rust 1.100.1, two jobs and `$HOME/.cache/tmp`; cached deps required.
 Temporary replay copies removed after completion. Save command output externally
@@ -86,3 +87,44 @@ reject wrong terminals, missing/changed events, missing reports, false clean
 results, wrong exits and unsafe URLs. Synthetic controls also check unchanged
 ready URL argv, output overflow and forced cleanup. These checks establish Linux
 loopback handoff only. They do not establish public-relay or cross-platform behavior.
+
+## Live req
+
+`cargo test --locked --offline --test live_process` checks live CLI process
+acceptance from [live contract](live-req.md). Signed post-EOSE windows, dedup,
+ordering, source sightings, independent timeout, dirty frames, CLOSED/disconnect,
+EOF/stop, invalid stdin, unsafe arguments and broken/blocked stdout. Each peer
+checks wire filters, observes teardown, rejects reconnect. Linux pipe cases use
+closed and unread pipes. SIGINT and 8193 accepted duplicates check shutdown
+and conservative retention uncertainty. Finite suite and E.5 runner remain unchanged.
+
+Review regressions additionally cover all truncated stop prefixes, full unread
+stderr with invalid stdin and failed stdout, timely/late EOSE while stdout pipe
+is prefilled, plus normal-drain controls. Linux pipe sizes come from F_GETPIPE_SZ;
+padding is drained separately before JSONL parsing. Each SDK replay runs both
+`process` and `live_process`, with separate success/nonzero checks per suite.
+
+Run `python3 dev/test-check-sdk.py` for seven fake-Cargo replay controls: all
+suites pass, each suite empty, each suite fails. Uses local archived commits;
+no SDK build or network. Real downstream replay remains a separate check.
+Diagnostics wait at most 50 ms per call; unread stderr cannot prevent process
+exit. SDK lease-monitor and control tasks join before SDK/network teardown.
+Blocked OS stdio work may remain until explicit process exit, as above.
+
+`cargo test --locked --offline --bin applecider-cli retirement_` runs four
+public-SDK retirement regressions. SDK clock callback gates apply after lease
+check, before verification/report publication. Controller signals stop or reaches
+initial deadline while apply is in flight. When concurrent execution permits,
+controller forces retirement before releasing apply. Expected counts come from
+signed valid/forged/duplicate frames and actual final store. Valid, invalid,
+duplicate and timeout-boundary cases each fail under worker-spawn execution,
+pass under shared LocalSet execution. No SDK internals or grace sleeps.
+
+SDK replay also runs the CLI binary test target, with its own nonzero success
+check, so SDK retirement regressions cannot be omitted from downstream evidence.
+Fake-Cargo replay controls cover each suite's empty/failure case independently.
+
+Noisy sibling regression sends verified duplicate frames while stdout stays full.
+Silent source must time out and stop must retire live source before drain.
+Final live source remains independently clean with duplicate count greater than
+one, exact retained note and source sighting.

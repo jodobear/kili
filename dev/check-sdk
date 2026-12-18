@@ -50,6 +50,11 @@ sdk = [p["manifest_path"] for p in packages if p["name"] == "applecider"]
 if sdk != [str(Path("../sdk/Cargo.toml").resolve())]:
     raise SystemExit(f"Unexpected SDK resolution: {sdk}")
 PY
-cargo test --locked --test process | tee "$work/results"
-grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$work/results" ||
-  { echo "No process tests passed" >&2; exit 1; }
+for suite in process live_process; do
+  cargo test --locked --offline --test "$suite" | tee "$work/results-$suite"
+  grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$work/results-$suite" ||
+    { echo "No $suite tests passed" >&2; exit 1; }
+done
+cargo test --locked --offline --bin applecider-cli | tee "$work/results-unit"
+grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$work/results-unit" ||
+  { echo "No unit tests passed" >&2; exit 1; }

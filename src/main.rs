@@ -1,4 +1,5 @@
 mod args;
+mod live;
 
 use applecider::{
     client::FetchEnd,
@@ -37,6 +38,11 @@ fn record(out: &mut impl Write, value: Value) -> Result<(), Error> {
 }
 
 async fn run(args: args::Args) -> Result<bool, Error> {
+    if args.live {
+        return tokio::task::LocalSet::new()
+            .run_until(live::run(args))
+            .await;
+    }
     let connection = ConnectionConfig {
         websocket: WebSocketConfig {
             max_message_size: 65536,
@@ -158,7 +164,16 @@ async fn run(args: args::Args) -> Result<bool, Error> {
 fn diagnostic(message: std::fmt::Arguments<'_>) {
     // Diagnostics are best effort. A failed stderr must not replace the
     // operation's exit code or prevent remaining JSONL records.
-    let _ = writeln!(io::stderr().lock(), "{message}");
+    // Inherited pipes may remain full. Never let diagnostics own process exit.
+    let message = message.to_string();
+    let (sent, received) = std::sync::mpsc::sync_channel(1);
+    let _ = std::thread::Builder::new()
+        .name("diagnostic".into())
+        .spawn(move || {
+            let _ = writeln!(io::stderr().lock(), "{message}");
+            let _ = sent.send(());
+        });
+    let _ = received.recv_timeout(Duration::from_millis(50));
 }
 
 #[tokio::main(worker_threads = 2)]
