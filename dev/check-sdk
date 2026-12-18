@@ -52,4 +52,4 @@ if sdk != [str(Path("../sdk/Cargo.toml").resolve())]:
 PY
 cargo test --locked --test process | tee "$work/results"
 grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$work/results" ||
-  { echo "No headless tests passed" >&2; exit 1; }
+  { echo "No process tests passed" >&2; exit 1; }
