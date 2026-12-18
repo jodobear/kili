@@ -39,7 +39,9 @@ fn record(out: &mut impl Write, value: Value) -> Result<(), Error> {
 
 async fn run(args: args::Args) -> Result<bool, Error> {
     if args.live {
-        return live::run(args).await;
+        return tokio::task::LocalSet::new()
+            .run_until(live::run(args))
+            .await;
     }
     let connection = ConnectionConfig {
         websocket: WebSocketConfig {

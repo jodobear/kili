@@ -14,6 +14,17 @@ use tokio::{
     time::{Instant, timeout},
 };
 
+// Store apply and report-read/retirement must share one executor thread.
+fn spawn_read<F>(future: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    // SDK apply is synchronous. Keeping every owner/monitor here makes its
+    // store update + report publication atomic against report-read + lease drop.
+    tokio::task::spawn_local(future)
+}
+
 type Report = RelayFetch<FetchError<Nip01Codec<ManagedSocket>>>;
 struct Source {
     state: tokio::sync::watch::Receiver<(Option<Report>, Option<&'static str>)>,
@@ -176,7 +187,7 @@ pub async fn run(args: args::Args) -> Result<bool, Error> {
     let store = EventStore::new().with_event_capacity(Capacity::new(STORE_CAPACITY)?);
     let (client, driver) = WebSocketClient::open(store, Capacity::new(8)?, || 0);
     let network = tokio::spawn(network);
-    let owner = tokio::spawn(driver);
+    let owner = spawn_read(driver);
     let (control_tx, mut control) = tokio::sync::watch::channel(None);
     let input_control = control_tx.clone();
     let input = tokio::spawn(async move {
@@ -192,12 +203,9 @@ pub async fn run(args: args::Args) -> Result<bool, Error> {
         let deadline = Instant::now() + Duration::from_millis(args.timeout);
         let (state, rx) = tokio::sync::watch::channel((None, None));
         match client.follow(relay, args.filter.clone()).await {
-            Ok(lease) => monitors.push(tokio::spawn(monitor(
-                lease,
-                deadline,
-                state,
-                control.clone(),
-            ))),
+            Ok(lease) => {
+                monitors.push(spawn_read(monitor(lease, deadline, state, control.clone())))
+            }
             Err(_) => {
                 state.send_replace((None, Some("failure")));
             }
@@ -290,3 +298,7 @@ pub async fn run(args: args::Args) -> Result<bool, Error> {
     write(json!({"type":"stopped", "reason":reason, "clean":clean, "coverage":"unknown", "retention_uncertain":uncertain})).await?;
     Ok(clean)
 }
+
+#[cfg(test)]
+#[path = "live_tests.rs"]
+mod tests;

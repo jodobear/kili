@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise both SDK replay suite gates with a fake Cargo, without building SDK."""
+"""Exercise all SDK replay suite gates with a fake Cargo, without building SDK."""
 import os
 from pathlib import Path
 import subprocess
@@ -20,7 +20,7 @@ from pathlib import Path
 if sys.argv[1] == 'metadata':
  print(json.dumps({'packages':[{'name':'applecider','manifest_path':str(Path('../sdk/Cargo.toml').resolve())}]}))
 else:
- suite=sys.argv[sys.argv.index('--test')+1]
+ suite='unit' if '--bin' in sys.argv else sys.argv[sys.argv.index('--test')+1]
  with open(os.environ['CALLS'],'a') as f: f.write(suite+'\\n')
  mode=os.environ['CASE']
  if mode == suite+'-fail': sys.exit(1)
@@ -28,14 +28,14 @@ else:
  print(f'test result: ok. {n} passed; 0 failed;')
 ''')
             cargo.chmod(0o755)
-            for case in ['ok','process-empty','live_process-empty','process-fail','live_process-fail']:
+            for case in ['ok','process-empty','live_process-empty','process-fail','live_process-fail','unit-empty','unit-fail']:
                 with self.subTest(case=case):
                     calls=work/"calls"
                     calls.write_text('')
                     env=dict(os.environ,PATH=str(work)+os.pathsep+os.environ['PATH'],CASE=case,CALLS=str(calls))
                     result=subprocess.run([str(ROOT/'dev/check-sdk'),str(ROOT.parent/'rustic-applesauce'),PIN],env=env,capture_output=True,timeout=30)
                     self.assertEqual(result.returncode==0,case=='ok',result.stdout+result.stderr)
-                    self.assertEqual(calls.read_text().splitlines(), ['process'] if case.startswith('process-') else ['process','live_process'])
+                    self.assertEqual(calls.read_text().splitlines(), ['process'] if case.startswith('process-') else ['process','live_process'] if case.startswith('live_process-') else ['process','live_process','unit'])
 
 if __name__ == '__main__':
     unittest.main()
