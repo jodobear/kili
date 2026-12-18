@@ -109,3 +109,12 @@ no SDK build or network. Real downstream replay remains a separate check.
 Diagnostics wait at most 50 ms per call; unread stderr cannot prevent process
 exit. SDK lease-monitor and control tasks join before SDK/network teardown.
 Blocked OS stdio work may remain until explicit process exit, as above.
+
+`cargo test --locked --offline --bin applecider-cli retirement_` runs four
+public-SDK retirement regressions. SDK clock callback gates apply after lease
+check, before verification/report publication. Controller signals stop or reaches
+initial deadline while apply is in flight. When concurrent execution permits,
+controller forces retirement before releasing apply. Expected counts come from
+signed valid/forged/duplicate frames and actual final store. Valid, invalid,
+duplicate and timeout-boundary cases each fail under worker-spawn execution,
+pass under shared LocalSet execution. No SDK internals or grace sleeps.

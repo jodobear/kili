@@ -82,3 +82,15 @@ of output, while pending record must finish or fail before successful output.
 
 SDK replay automatically runs both `process` and `live_process`. Each suite must
 succeed and report a nonzero passing count. Missing/empty suites fail closed.
+
+## Report retirement ordering
+
+Live store owner and lease monitors share one Tokio LocalSet thread. SDK apply
+contains no await between lease check, store mutation and report publication.
+Monitor report-read and lease drop also contain no await. These operations cannot
+interleave across workers. Terminal reports include each completed apply,
+including invalid and duplicate frame counts. In-flight work that began before
+initial deadline can finish before timer runs; timers remain scheduling dependent.
+Output waits and network work remain asynchronous. Each source still owns its
+own deadline and stop control; no source waits for sibling completion to retire.
+Finite reads retain their previous executor path and SDK pin.
