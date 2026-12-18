@@ -84,7 +84,7 @@ impl Source {
         v
     }
 }
-async fn write(value: Value) -> Result<(), Error> {
+pub(crate) async fn write(value: Value) -> Result<(), Error> {
     let mut bytes = Vec::new();
     record(&mut bytes, value)?;
     // Tokio owns blocking stdio work. A stalled pipe must not prevent SDK cleanup.

@@ -17,6 +17,11 @@ jobs:
           mkdir -p "$HOME/.cache/tmp"
           TMPDIR="$HOME/.cache/tmp" TMP="$HOME/.cache/tmp" TEMP="$HOME/.cache/tmp" \
             python3 -B dev/test-check-relay.py
+      - name: Check publication runner controls
+        run: |
+          mkdir -p "$HOME/.cache/tmp"
+          TMPDIR="$HOME/.cache/tmp" TMP="$HOME/.cache/tmp" TEMP="$HOME/.cache/tmp" \
+            python3 -B dev/test-check-publish.py
       - name: Install pinned Rust
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
       - run: cargo fetch --locked

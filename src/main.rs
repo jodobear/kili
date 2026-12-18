@@ -1,5 +1,6 @@
 mod args;
 mod live;
+mod publish;
 
 use applecider::{
     client::FetchEnd,
@@ -195,6 +196,7 @@ async fn main() {
             diagnostic(format_args!("applecider-cli: {e}"));
             2
         }
+        Ok(Some(args)) if args.publish => publish::execute(args).await,
         Ok(Some(args)) => match run(args).await {
             Ok(true) => 0,
             Ok(false) => 1,

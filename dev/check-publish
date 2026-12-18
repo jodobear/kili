@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""Independent publication acceptance. Stdlib; explicit trusted binaries only."""
+import argparse
+import copy
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import threading
+
+ROOT = Path(__file__).resolve().parent
+from importlib.machinery import SourceFileLoader
+spec = importlib.util.spec_from_loader('supervision', SourceFileLoader('supervision', str(ROOT / 'check-relay')))
+sys.path.insert(0, str(ROOT))
+import publish_boundaries as boundary
+s = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(s)
+FIXTURE_HASH = '727e332ee38f0c8d7d5e679bb2a304717ef6b6689f1f0bce63a9187f49e3d5b6'
+EVENT = s.EXPECTED_EVENT  # Literal oracle from pinned read acceptance, not product output.
+REASON = 'blocked: café "no"\n\t\x1b[31m\x7f\u0085 literal \\n 🌰'
+# Literal expected outcomes, independent of relay actions.
+EXPECTED = {
+    'accept': (0, [('accepted', '')]),
+    'wire-65536': (0, [('accepted', '')]),
+    'boundary': (0, [('accepted', '')]),
+    'handshake-reject': (1, [('unsent', None)]),
+    'reject': (1, [('rejected', REASON)]),
+    'disconnect': (1, [('unknown', None)]),
+    'silence': (1, [('unknown', None)]),
+    'mixed': (1, [('unknown', None), ('accepted', ''), ('rejected', REASON), ('unknown', None)]),
+}
+CASES = tuple(EXPECTED) + ('invalid-signature', 'invalid-id', 'malformed', 'empty',
+                          'two-events', 'array', 'missing-field', 'duplicate-key', 'oversize', 'escaped-duplicate', 'unknown-field', 'invalid-utf8', 'wire-65537')
+
+
+def scripts(case):
+    accept = [{'after_ms': 0, 'type': 'ok', 'accepted': True, 'message': ''}]
+    reject = [{'after_ms': 120, 'type': 'ok', 'accepted': False, 'message': REASON}]
+    disconnect = [{'after_ms': 0, 'type': 'disconnect'}]
+    return {'accept': [accept], 'reject': [reject], 'disconnect': [disconnect],
+            'silence': [[]], 'boundary': [accept], 'wire-65536': [accept], 'mixed': [[], accept, reject, disconnect]}.get(case, [accept])
+
+
+def event_for(case):
+    return boundary.checked(int(case[5:]))[0] if case.startswith('wire-') else EVENT
+
+
+def payload(case):
+    if case.startswith('wire-'): return boundary.checked(int(case[5:]))[1]
+    event = copy.deepcopy(EVENT)
+    if case == 'invalid-signature': event['sig'] = '0' * 128
+    if case == 'invalid-id': event['id'] = '0' * 64
+    if case == 'missing-field': del event['sig']
+    raw = json.dumps(event, ensure_ascii=False).encode()
+    padded = raw + b' ' * (65536 - len(raw))
+    if case == 'boundary': return padded
+    return {'malformed': b'{', 'empty': b'', 'two-events': raw + b'\n' + raw,
+            'array': b'[' + raw + b']', 'duplicate-key': b'{"id":"x",' + raw[1:],
+            'oversize': padded + b' ',
+            'escaped-duplicate': b'{"\\u0069d":' + json.dumps(EVENT['id']).encode() + b',' + raw[1:],
+            'unknown-field': b'{"extension":true,' + raw[1:],
+            'invalid-utf8': raw + b'\xff'}.get(case, raw)
+
+
+def safe(raw, stdout=False):
+    text = raw.decode('utf-8')
+    s.need(all(not (ord(c) < 32 or 127 <= ord(c) <= 159) or
+               c == '\n' for c in text), 'raw terminal control')
+
+
+def check_cli(raw, err, code, case, urls):
+    safe(raw, True)
+    safe(err)
+    rows = s.load_lines(raw)
+    if case not in EXPECTED:
+        s.same(code, 2, 'invalid input exit')
+        s.same(rows, [], 'invalid input stdout')
+        return
+    exit_code, outcomes = EXPECTED[case]
+    s.same(code, exit_code, 'publication exit')
+    s.need(len(rows) == len(urls) == len(outcomes), 'one result per destination')
+    for row, url, (outcome, message) in zip(rows, urls, outcomes):
+        required = dict(type='publish', relay=url, id=event_for(case)['id'], outcome=outcome, message=message)
+        s.same({key: row.get(key) for key in required}, required, 'publication result')
+        s.need(set(required) <= set(row), 'missing required field')
+
+
+def check_transcript(rows, case, url, slot=0):
+    s.need(len(rows) >= 2, 'missing relay records')
+    s.same([r.get('seq') for r in rows], list(range(1, len(rows) + 1)), 'sequence')
+    s.same(rows[0], dict(type='ready', url=url, seq=1), 'ready')
+    body = [{k: v for k, v in r.items() if k != 'seq'} for r in rows[1:]]
+    invalid = case not in EXPECTED
+    # Explicit zero/one counts. Extra connection/publication/ACK fails.
+    count = 0 if invalid else 1
+    ack = 1 if case in ('accept', 'boundary', 'wire-65536', 'reject') or (case == 'mixed' and slot in (1, 2)) else 0
+    expected = []
+    if count:
+        expected.append(dict(type='publish', connection=1, publication=1))
+        if ack:
+            expected.append(dict(type='OK', connection=1, publication=1,
+                                 accepted=case in ('accept', 'boundary', 'wire-65536') or (case == 'mixed' and slot == 1)))
+        reason = body[-2].get('reason') if len(body) >= 2 else None
+        scripted = case == 'disconnect' or (case == 'mixed' and slot == 3)
+        s.need(reason == 'script' if scripted else reason in ('peer', 'shutdown'), 'disconnect reason')
+        expected.append(dict(type='disconnect', connection=1, requests=0, events=0, eose=0,
+                             publishes=1, acks=ack, reason=reason))
+    expected.append(dict(type='shutdown', requests=0, events=0, eose=0, connections=count,
+                         publishes=count, acks=ack, ok=True))
+    s.same(body, expected, 'relay transcript/no resend')
+
+
+def check_http(rows, url):
+    s.need(len(rows) == 3, 'HTTP evidence missing or extra contact')
+    s.same(rows[0], dict(type='ready', url=url, seq=1), 'HTTP ready')
+    row = rows[1]
+    s.need(set(row) == {'type', 'seq', 'connection', 'received_hex', 'response_hex', 'eof'}, 'HTTP evidence fields')
+    s.same([r['seq'] for r in rows], [1, 2, 3], 'HTTP sequence')
+    s.same(row['type'], 'http-rejected', 'HTTP record')
+    s.same(row['connection'], 1, 'HTTP connection')
+    s.same(row['eof'], True, 'HTTP peer retired')
+    received = bytes.fromhex(row['received_hex'])
+    header, sep, body = received.partition(b'\r\n\r\n')
+    s.need(sep and not body, 'bytes beyond HTTP header, possible EVENT')
+    lines = header.decode('ascii').split('\r\n')
+    s.same(lines[0], 'GET / HTTP/1.1', 'HTTP request')
+    headers = {}
+    for line in lines[1:]:
+        key, value = line.split(':', 1)
+        key = key.lower()
+        s.need(key not in headers, 'duplicate HTTP header')
+        headers[key] = value.strip().lower()
+    s.same(headers.get('upgrade'), 'websocket', 'upgrade request')
+    s.need('upgrade' in headers.get('connection', '').split(', '), 'connection upgrade')
+    # Literal HTTP response; never status 101, never WebSocket frames.
+    s.same(bytes.fromhex(row['response_hex']).decode('ascii'),
+           'HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n', 'HTTP rejection')
+    s.same(rows[2], dict(type='shutdown', seq=3, connections=1, ok=True), 'HTTP no retry')
+
+
+def deliver(stream, data, delivery, errors):
+    delivery.update(expected_bytes=len(data), written_bytes=0, write_complete=False,
+                    flush_complete=False, close_complete=False, complete=False)
+    try:
+        while delivery['written_bytes'] < len(data):
+            count = stream.write(memoryview(data)[delivery['written_bytes']:])
+            s.need(isinstance(count, int) and 0 < count <= len(data) - delivery['written_bytes'],
+                   'stdin write made no valid progress')
+            delivery['written_bytes'] += count
+        delivery['write_complete'] = True
+        stream.flush()
+        delivery['flush_complete'] = True
+    except BaseException as exc:
+        errors.append('stdin write/flush: ' + repr(exc))
+    finally:
+        try:
+            stream.close()
+            delivery['close_complete'] = True
+        except BaseException as exc:
+            errors.append('stdin close: ' + repr(exc))
+    delivery['complete'] = all(delivery[key] for key in
+                               ('write_complete', 'flush_complete', 'close_complete'))
+
+
+def process(command, data, directory):
+    status = {'argv': command}
+    errors, threads = [], []
+    delivery = {}
+    proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, start_new_session=True, env=s.environment())
+    status['pid'] = proc.pid
+    def capture(stream, name):
+        try:
+            with (directory / ('cli.' + name)).open('wb') as target: s.drain(stream, target)
+        except BaseException as exc: errors.append(repr(exc))
+        finally:
+            try: stream.close()
+            except BaseException as exc: errors.append(name + ' close: ' + repr(exc))
+    def feed():
+        deliver(proc.stdin, data, delivery, errors)
+    for stream, name in ((proc.stdout, 'stdout'), (proc.stderr, 'stderr')):
+        threads.append(threading.Thread(target=capture, args=(stream, name), daemon=True))
+    threads.append(threading.Thread(target=feed, daemon=True))
+    for thread in threads: thread.start()
+    try:
+        proc.wait(timeout=8)
+        status['deadline_exceeded'] = False
+    except subprocess.TimeoutExpired:
+        status['deadline_exceeded'] = True
+    finally:
+        s.kill_reap(proc)
+        for thread in threads: thread.join(timeout=2)
+        status.update(returncode=proc.returncode, reaped=proc.poll() is not None,
+                      drains_done=all(not t.is_alive() for t in threads), drain_errors=errors,
+                      stdin_delivery=delivery)
+        s.dump(directory / 'cli.status.json', status)
+    s.need(not status['deadline_exceeded'], 'CLI deadline 8s')
+    s.need(status['reaped'] and status['drains_done'] and not errors, 'CLI cleanup/capture/stdin delivery')
+    s.need(delivery.get('complete') is True, 'incomplete stdin delivery')
+    return ((directory / 'cli.stdout').read_bytes(), (directory / 'cli.stderr').read_bytes(), proc.returncode)
+
+
+def run_case(case, args, out):
+    directory = out / case
+    directory.mkdir()
+    relays, urls, cleanup = [], [], []
+    result = dict(case=case, ok=False)
+    try:
+        for i, actions in enumerate(scripts(case)):
+            rd = directory / str(i); rd.mkdir()
+            s.dump(rd / 'scenario.json', dict(version=2, fixtures=[event_for(case)], requests=[],
+                                             publications=[dict(fixture=0, actions=actions)]))
+            binary = ROOT / 'http-reject.py' if case == 'handshake-reject' else args.relay
+            relay = s.Relay(binary, rd / 'scenario.json', rd)
+            relays.append(relay); urls.append(relay.ready())
+        command = [str(args.cli), 'publish', '--timeout-ms', '700', *urls]
+        raw, err, code = process(command, payload(case), directory)
+        check_cli(raw, err, code, case, [r.canonical for r in relays])
+    except BaseException as exc:
+        result['error'] = repr(exc)
+    finally:
+        for relay in reversed(relays):
+            try: relay.stop()
+            except BaseException as exc: cleanup.append(repr(exc))
+    try:
+        s.need(not cleanup, f'cleanup errors {cleanup}')
+        for i, relay in enumerate(relays):
+            rows = s.load_lines((relay.directory / 'relay.stdout').read_bytes())
+            if case == 'handshake-reject': check_http(rows, relay.url)
+            else: check_transcript(rows, case, relay.url, i)
+        s.need('error' not in result, result.get('error'))
+        result['ok'] = True
+    except BaseException as exc: result.setdefault('error', repr(exc))
+    result['cleanup_errors'] = cleanup
+    if result.get('error', '').startswith('KeyboardInterrupt'):
+        s.dump(directory / 'result.json', result)
+        raise KeyboardInterrupt
+    s.dump(directory / 'result.json', result)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ('cli', 'cli-sha256', 'relay', 'relay-sha256', 'out'): parser.add_argument('--' + name, required=True)
+    parser.add_argument('--case', choices=CASES)
+    args = parser.parse_args()
+    args.cli = s.pinned_path(args.cli, args.cli_sha256, True)
+    args.relay = s.pinned_path(args.relay, args.relay_sha256, True)
+    fixture = s.pinned_path(str(ROOT / 'publish.pinned.json'), FIXTURE_HASH)
+    s.same(json.loads(fixture.read_bytes())['fixtures'], [EVENT], 'fixture exact signed fields')
+    out = Path(args.out)
+    s.need(out.is_absolute() and Path(s.TEMP).resolve() in out.resolve().parents, 'output must be below temporary root')
+    out.mkdir(mode=0o700, exist_ok=False)
+    s.dump(out / 'inputs.json', dict(cli=str(args.cli), cli_sha256=args.cli_sha256,
+                                    relay=str(args.relay), relay_sha256=args.relay_sha256,
+                                    fixture_sha256=FIXTURE_HASH, boundary_hashes=boundary.BOUNDARIES,
+                                    http_helper_sha256=hashlib.sha256((ROOT / 'http-reject.py').read_bytes()).hexdigest()))
+    results = []
+    try:
+        for case in ([args.case] if args.case else CASES):
+            result = run_case(case, args, out); results.append(result)
+            print(json.dumps(result), flush=True)
+    finally: s.dump(out / 'summary.json', results)
+    return 0 if results and all(r['ok'] for r in results) else 1
+
+if __name__ == '__main__':
+    def cancel(signum, frame): raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, cancel)
+    sys.exit(main())
