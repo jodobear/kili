@@ -1,0 +1,434 @@
+#!/usr/bin/env python3
+"""Check finite CLI reads through real loopback development relays. Stdlib only."""
+import argparse
+import errno
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import socket
+import subprocess
+import sys
+import threading
+
+TEMP = str(Path.home() / '.cache/tmp')
+OUTPUT_LIMIT = 1024 * 1024
+FIXTURE_HASH = 'b36852edf50c34ddfdf91790034e11c2515e005ed107b0fa84e63db1d5420f5a'
+EXPECTED_EVENT = {'id': '9ccafd06b3a7a935ef61dcfdde36de009d083536b3bf296aa149676243493014',
+ 'pubkey': '385c3a6ec0b9d57a4330dbd6284989be5bd00e41c535f9ca39b6ae7c521b81cd',
+ 'created_at': 1700000000,
+ 'kind': 1,
+ 'tags': [['e',
+           'c8acc12a232ea6caedfaaf0c52148635de6ffd312c3f432c6eca11720c102e54',
+           '',
+           'root'],
+          ['client-x', 'value', '', 'extra'],
+          ['x'],
+          ['t', 'dup'],
+          ['t', 'dup'],
+          ['p', '']],
+ 'content': 'héllo "nostr"\n🌰\t\\ done',
+ 'sig': 'd193fe86340926b0f27cdd4c48e8799874f1dbb43b906438d17d046b9b6dcc59f3a07dafa0216ea71ca1f55f6a1d4fd56d93755b804a8e6683561bab10aafcc0'}
+AUTHOR = '385c3a6ec0b9d57a4330dbd6284989be5bd00e41c535f9ca39b6ae7c521b81cd'
+CASES = ('ready-url', 'duplicate-1', 'duplicate-2', 'cross-duplicate',
+         'clean-silent', 'interrupted', 'empty')
+COUNTS = ('invalid', 'unmatched', 'undecodable', 'dropped', 'future_dated',
+          'id_mismatch', 'id_mismatch_control')
+
+
+# Caller acceptance stays independent of actions sent to the relay.
+EXPECTED = {
+    'ready-url': {'accepted': [2], 'ends': ['eose'], 'exit': 0},
+    'duplicate-1': {'accepted': [2], 'ends': ['eose'], 'exit': 0},
+    'duplicate-2': {'accepted': [2], 'ends': ['eose'], 'exit': 0},
+    'cross-duplicate': {'accepted': [2, 1], 'ends': ['eose', 'eose'], 'exit': 0},
+    'clean-silent': {'accepted': [1, 0], 'ends': ['eose', 'timeout'], 'exit': 1},
+    'interrupted': {'accepted': [1], 'ends': ['failure'], 'exit': 1},
+    'empty': {'accepted': [0], 'ends': ['eose'], 'exit': 0},
+}
+
+
+def need(value, message):
+    if not value:
+        raise AssertionError(message)
+
+
+def dump(path, data):
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + '\n')
+
+
+def load_lines(raw):
+    # Reject blank lines, malformed JSON, nonobjects and duplicate object keys.
+    def pairs(items):
+        out = {}
+        for key, value in items:
+            need(key not in out, 'duplicate JSON key')
+            out[key] = value
+        return out
+    rows = [json.loads(line, object_pairs_hook=pairs) for line in raw.splitlines()]
+    need(all(isinstance(row, dict) for row in rows), 'nonobject JSONL')
+    return rows
+
+
+def same(actual, expected, label):
+    # JSON equality must not confuse booleans with numeric counters.
+    need(json.dumps(actual, sort_keys=True, ensure_ascii=False) ==
+         json.dumps(expected, sort_keys=True, ensure_ascii=False),
+         f'{label}: expected {expected!r}, got {actual!r}')
+
+
+def actions(case):
+    event = {'after_ms': 0, 'type': 'event', 'fixture': 0}
+    eose = {'after_ms': 0, 'type': 'eose'}
+    duplicate = [event, event, eose]
+    if case in ('ready-url', 'duplicate-1', 'duplicate-2'):
+        return [duplicate]
+    if case == 'cross-duplicate':
+        return [duplicate, [dict(event, after_ms=120), dict(eose, after_ms=120)]]
+    if case == 'clean-silent':
+        return [[event, eose], []]
+    if case == 'interrupted':
+        return [[event, {'after_ms': 50, 'type': 'disconnect'}]]
+    need(case == 'empty', f'unknown case {case}')
+    return [[eose]]
+
+
+def ready_url(row):
+    need(set(row) == {'type', 'url', 'seq'}, 'ready fields')
+    same(row['seq'], 1, 'ready seq')
+    same(row['type'], 'ready', 'ready type')
+    url = row['url']
+    need(isinstance(url, str), 'ready URL must be string')
+    match = re.fullmatch(r'ws://127\.0\.0\.1:([1-9][0-9]{0,4})(/?)', url)
+    need(match is not None and 0 < int(match[1]) <= 65535, 'unsafe ready URL')
+    # Only output identity gets canonical form. CLI argv receives original URL.
+    port = int(match[1])
+    canonical = 'ws://127.0.0.1/' if port == 80 else f'ws://127.0.0.1:{port}/'
+    return url, canonical, port
+
+
+def drain(stream, target, initial=0):
+    total = initial
+    overflow = False
+    while True:
+        chunk = stream.read(8192)
+        if not chunk:
+            break
+        allowed = max(0, OUTPUT_LIMIT - total)
+        target.write(chunk[:allowed])
+        total += len(chunk)
+        overflow |= total > OUTPUT_LIMIT
+    need(not overflow, 'process output limit 1 MiB')
+
+
+class Relay:
+    def __init__(self, binary, scenario, directory):
+        self.directory = directory
+        self.first = threading.Event()
+        self.first_line = b''
+        self.errors = []
+        self.status = {'argv': [str(binary), '--scenario', str(scenario)]}
+        self.proc = subprocess.Popen(self.status['argv'], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                     env=environment(), start_new_session=True)
+        self.status['pid'] = self.proc.pid
+        self.threads = []
+        for stream, name in ((self.proc.stdout, 'stdout'), (self.proc.stderr, 'stderr')):
+            thread = threading.Thread(target=self.drain, args=(stream, name), daemon=True)
+            thread.start()
+            self.threads.append(thread)
+
+    def drain(self, stream, name):
+        try:
+            with (self.directory / ('relay.' + name)).open('wb') as target:
+                if name == 'stdout':
+                    self.first_line = stream.readline(OUTPUT_LIMIT + 1)
+                    need(len(self.first_line) <= OUTPUT_LIMIT, 'relay ready output limit')
+                    target.write(self.first_line)
+                    target.flush()
+                    self.first.set()
+                drain(stream, target, initial=len(self.first_line) if name == 'stdout' else 0)
+        except BaseException as exc:
+            self.errors.append(repr(exc))
+            self.first.set()
+        finally:
+            stream.close()
+
+    def ready(self):
+        need(self.first.wait(4), 'relay ready deadline 4s')
+        need(not self.errors, f'relay drain error {self.errors}')
+        row = load_lines(self.first_line)
+        need(len(row) == 1, 'missing ready record')
+        self.url, self.canonical, self.port = ready_url(row[0])
+        return self.url
+
+    def stop(self):
+        error = None
+        try:
+            if self.proc.poll() is None:
+                try:
+                    self.proc.stdin.write(b'stop\n')
+                    self.proc.stdin.flush()
+                except BrokenPipeError:
+                    pass
+            self.proc.stdin.close()
+            try:
+                self.proc.wait(timeout=3)
+                self.status['forced'] = False
+            except subprocess.TimeoutExpired:
+                self.status['forced'] = True
+                kill_reap(self.proc)
+                error = 'relay stop deadline 3s'
+        finally:
+            if self.proc.poll() is None:
+                kill_reap(self.proc)
+            for thread in self.threads:
+                thread.join(timeout=2)
+            self.status.update(returncode=self.proc.returncode, reaped=self.proc.poll() is not None,
+                               drains_done=all(not t.is_alive() for t in self.threads),
+                               drain_errors=self.errors)
+            dump(self.directory / 'relay.status.json', self.status)
+        need(error is None, error)
+        need(self.status['drains_done'] and not self.errors, 'relay pipes not drained')
+        need(self.proc.returncode == 0, 'relay exit must be 0')
+        # Prove listener retired; never infer shutdown from elapsed time.
+        if hasattr(self, 'port'):
+            with socket.socket() as sock:
+                sock.settimeout(0.3)
+                self.status['listener_probe_errno'] = sock.connect_ex(('127.0.0.1', self.port))
+                self.status['listener_retired'] = self.status['listener_probe_errno'] == errno.ECONNREFUSED
+                dump(self.directory / 'relay.status.json', self.status)
+                need(self.status['listener_retired'], 'listener retirement unconfirmed; require ECONNREFUSED')
+
+
+def environment():
+    return dict(os.environ, TMPDIR=TEMP, TMP=TEMP, TEMP=TEMP)
+
+
+def kill_reap(proc):
+    if proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            proc.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait(timeout=2)
+
+
+def check_relay(rows, script, url, usage=False):
+    need(rows, 'missing relay transcript')
+    same([r.get('seq') for r in rows], list(range(1, len(rows) + 1)), 'relay seq')
+    same(rows[0], {'type': 'ready', 'url': url, 'seq': 1}, 'ready')
+    body = [{k: v for k, v in r.items() if k != 'seq'} for r in rows[1:]]
+    events = 0 if usage else sum(a['type'] == 'event' for a in script)
+    eose = 0 if usage else sum(a['type'] == 'eose' for a in script)
+    if usage:
+        same(body, [{'type': 'shutdown', 'requests': 0, 'events': 0, 'eose': 0,
+                     'connections': 0, 'ok': True}], 'no contact after usage rejection')
+        return
+    expected = [{'type': 'REQ', 'connection': 1, 'request': 1,
+                 'filters': 1, 'events': 0, 'eose': 0}]
+    ev = eo = 0
+    for action in script:
+        if action['type'] == 'disconnect':
+            continue
+        ev += action['type'] == 'event'
+        eo += action['type'] == 'eose'
+        expected.append({'type': 'EVENT' if action['type'] == 'event' else 'EOSE',
+                         'connection': 1, 'request': 1, 'events': ev, 'eose': eo})
+    # CLOSE optional after SDK retires socket. If present, exact place/counts.
+    index = len(expected)
+    if len(body) > index and body[index].get('type') == 'CLOSE':
+        need(not any(a['type'] == 'disconnect' for a in script), 'CLOSE after script disconnect')
+        expected.append({'type': 'CLOSE', 'connection': 1, 'request': 1,
+                         'events': events, 'eose': eose})
+    need(len(body) == len(expected) + 2, 'relay record count/order')
+    reason = body[-2].get('reason')
+    scripted = any(a['type'] == 'disconnect' for a in script)
+    need(reason == 'script' if scripted else reason in ('peer', 'shutdown'), 'disconnect reason')
+    expected.extend([
+        {'type': 'disconnect', 'connection': 1, 'requests': 1, 'events': events,
+         'eose': eose, 'reason': reason},
+        {'type': 'shutdown', 'requests': 1, 'events': events, 'eose': eose,
+         'connections': 1, 'ok': True}])
+    same(body, expected, 'relay order/counts')
+
+
+def check_cli(rows, acceptance, canonical, fixture, returncode):
+    counts, ends = acceptance['accepted'], acceptance['ends']
+    need(len(ends) == len(counts) == len(canonical) > 0, 'nonempty source set')
+    same(returncode, acceptance['exit'], 'CLI exit')
+    supplied = sorted(url for url, count in zip(canonical, counts) if count > 0)
+    expected_events = ([{'type': 'event', 'event': fixture, 'sources': supplied}]
+                       if supplied else [])
+    same(rows[:len(expected_events)], expected_events, 'event fields/sources/order')
+    reports = rows[len(expected_events):]
+    need(len(reports) == len(ends), 'one relay result per URL')
+    for report, count, end, url in zip(reports, counts, ends, canonical):
+        expected = dict(type='relay', relay=url, end=end, error=None,
+                        clean=end == 'eose', coverage='unknown', retention_uncertain=False,
+                        accepted=count, **dict.fromkeys(COUNTS, 0))
+        if end != 'eose':
+            need(isinstance(report.get('error'), str) and report['error'], 'dirty error diagnostic')
+            expected['error'] = report['error']
+        same(report, expected, 'relay result')
+    return {'events': len(expected_events), 'accepted': [r['accepted'] for r in reports],
+            'ends': [r['end'] for r in reports], 'exit': returncode}
+
+
+def run_case(case, args, fixture, out):
+    directory = out / case
+    directory.mkdir()
+    scripts = actions(case)
+    relays = []
+    result = {'case': case, 'ok': False}
+    try:
+        urls = []
+        for index, script in enumerate(scripts):
+            rd = directory / str(index)
+            rd.mkdir()
+            scenario = {'version': 1, 'fixtures': [fixture], 'requests': [{
+                'filters': [{'authors': [AUTHOR], 'kinds': [1], 'limit': 10}], 'actions': script}]}
+            dump(rd / 'scenario.json', scenario)
+            relay = Relay(args.relay, rd / 'scenario.json', rd)
+            relays.append(relay)
+            urls.append(relay.ready())
+        need(len(set(urls)) == len(urls), 'duplicate relay URLs')
+        command = [str(args.cli), 'req', '--author', AUTHOR, '--kind', '1', '--limit', '10',
+                   '--timeout-ms', '1500', *urls]
+        status = {'argv': command}
+        proc = None
+        errors = []
+        def capture(stream, name):
+            try:
+                with (directory / ('cli.' + name)).open('wb') as target:
+                    drain(stream, target)
+            except BaseException as exc:
+                errors.append(repr(exc))
+            finally:
+                stream.close()
+        threads = []
+        try:
+            proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, start_new_session=True, env=environment())
+            status['pid'] = proc.pid
+            for stream, name in ((proc.stdout, 'stdout'), (proc.stderr, 'stderr')):
+                thread = threading.Thread(target=capture, args=(stream, name), daemon=True)
+                threads.append(thread)
+                thread.start()
+            proc.wait(timeout=8)
+            status['deadline_exceeded'] = False
+        except subprocess.TimeoutExpired:
+            status['deadline_exceeded'] = True
+            raise AssertionError('CLI process deadline 8s')
+        finally:
+            if proc is not None:
+                if proc.poll() is None:
+                    kill_reap(proc)
+                for thread in threads:
+                    thread.join(timeout=2)
+                status.update(returncode=proc.returncode, reaped=proc.poll() is not None,
+                              drains_done=all(not t.is_alive() for t in threads), drain_errors=errors)
+            dump(directory / 'cli.status.json', status)
+        need(status['drains_done'] and not errors, f'CLI output capture failed: {errors}')
+        result['cli_exit'] = proc.returncode
+    except BaseException as exc:
+        result['error'] = repr(exc)
+        result['cancelled'] = isinstance(exc, KeyboardInterrupt)
+    finally:
+        cleanup_errors = []
+        for relay in reversed(relays):
+            try:
+                relay.stop()
+            except BaseException as exc:
+                cleanup_errors.append(repr(exc))
+        result['cleanup_errors'] = cleanup_errors
+    if 'error' not in result:
+        try:
+            need(not cleanup_errors, f'cleanup failed {cleanup_errors}')
+            rows = load_lines((directory / 'cli.stdout').read_bytes())
+            usage = result['cli_exit'] == 2
+            for relay, script in zip(relays, scripts):
+                check_relay(load_lines((relay.directory / 'relay.stdout').read_bytes()),
+                            script, relay.url, usage=usage)
+            if usage:
+                same(rows, [], 'usage stdout')
+                result['ready_url_mismatch_reproduced'] = all(not u.endswith('/') for u in urls)
+                raise AssertionError('CLI usage exit 2 for exact ready URL; regression requires successful read')
+            result['stable'] = check_cli(rows, EXPECTED[case], [r.canonical for r in relays], fixture, result['cli_exit'])
+            result['ok'] = True
+        except BaseException as exc:
+            result['error'] = repr(exc)
+    dump(directory / 'result.json', result)
+    if result.get('cancelled'):
+        raise KeyboardInterrupt
+    return result
+
+
+def pinned_path(value, expected, executable=False):
+    path = Path(value)
+    need(path.is_absolute() and path.is_file(), 'explicit absolute file path required')
+    need(re.fullmatch('[0-9a-f]{64}', expected) is not None, 'SHA256 must be lowercase hex')
+    need(hashlib.sha256(path.read_bytes()).hexdigest() == expected, f'hash mismatch {path}')
+    need(not executable or os.access(path, os.X_OK), f'not executable {path}')
+    return path
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--cli', required=True)
+    parser.add_argument('--cli-sha256', required=True)
+    parser.add_argument('--relay', required=True)
+    parser.add_argument('--relay-sha256', required=True)
+    parser.add_argument('--scenario', required=True)
+    parser.add_argument('--out', required=True)
+    parser.add_argument('--case', choices=CASES)
+    args = parser.parse_args()
+    args.cli = pinned_path(args.cli, args.cli_sha256, True)
+    args.relay = pinned_path(args.relay, args.relay_sha256, True)
+    fixture_path = pinned_path(args.scenario, FIXTURE_HASH)
+    scenario = json.loads(fixture_path.read_bytes())
+    same(scenario['fixtures'], [EXPECTED_EVENT], 'signed fixture')
+    fixture = EXPECTED_EVENT
+    out = Path(args.out)
+    need(out.is_absolute() and Path(TEMP).resolve() in out.resolve().parents,
+         'output must be below $HOME/.cache/tmp')
+    out.mkdir(mode=0o700, parents=False, exist_ok=False)
+    dump(out / 'inputs.json', vars(args) | {'cli': str(args.cli), 'relay': str(args.relay)})
+    results = []
+    try:
+        for case in ([args.case] if args.case else CASES):
+            result = run_case(case, args, fixture, out)
+            results.append(result)
+            print(json.dumps({'case': case, 'ok': result['ok'], **result.get('stable', {})},
+                             sort_keys=True), flush=True)
+            if not result['ok']:
+                print(f"{case}: {result.get('error', result['cleanup_errors'])}", file=sys.stderr)
+        repeat = [r for r in results if r['case'] in ('duplicate-1', 'duplicate-2')]
+        if len(repeat) == 2 and all(r['ok'] for r in repeat):
+            same(repeat[0]['stable'], repeat[1]['stable'], 'duplicate repeat stable counts')
+    finally:
+        dump(out / 'summary.json', results)
+    return 0 if all(r['ok'] for r in results) else 1
+
+
+if __name__ == '__main__':
+    def cancel(signum, frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, cancel)
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        print('Interrupted; process cleanup attempted. Inspect per-process status.', file=sys.stderr)
+        sys.exit(130)
+    except (AssertionError, OSError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)
