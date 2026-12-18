@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
-PIN = "abca682bb9deedab0e4b907c29dbcd75ecc7df1c"
+PIN = "b2f71b8a948208599e9f2e0fbb74ab01863a9941"
 
 class ReplayControls(unittest.TestCase):
     def test_each_suite_requires_nonzero_success(self):
@@ -28,14 +28,14 @@ else:
  print(f'test result: ok. {n} passed; 0 failed;')
 ''')
             cargo.chmod(0o755)
-            for case in ['ok','process-empty','live_process-empty','process-fail','live_process-fail','unit-empty','unit-fail']:
+            for case in ['ok','process-empty','live_process-empty','process-fail','live_process-fail','publish_process-empty','publish_process-fail','unit-empty','unit-fail']:
                 with self.subTest(case=case):
                     calls=work/"calls"
                     calls.write_text('')
                     env=dict(os.environ,PATH=str(work)+os.pathsep+os.environ['PATH'],CASE=case,CALLS=str(calls))
                     result=subprocess.run([str(ROOT/'dev/check-sdk'),str(ROOT.parent/'rustic-applesauce'),PIN],env=env,capture_output=True,timeout=30)
                     self.assertEqual(result.returncode==0,case=='ok',result.stdout+result.stderr)
-                    self.assertEqual(calls.read_text().splitlines(), ['process'] if case.startswith('process-') else ['process','live_process'] if case.startswith('live_process-') else ['process','live_process','unit'])
+                    self.assertEqual(calls.read_text().splitlines(), ['process'] if case.startswith('process-') else ['process','live_process'] if case.startswith('live_process-') else ['process','live_process','publish_process'] if case.startswith('publish_process-') else ['process','live_process','publish_process','unit'])
 
 if __name__ == '__main__':
     unittest.main()

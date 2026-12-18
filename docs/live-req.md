@@ -3,7 +3,7 @@
 `req --live` adds live reads. Finite req contract stays unchanged.
 Same required author, kind 1, limit, timeout and canonical loopback peers.
 Duplicate `--live` fails usage before contact. No retries or broader filters.
-SDK pin stays `abca682bb9deedab0e4b907c29dbcd75ecc7df1c`.
+Current SDK pin: `b2f71b8a948208599e9f2e0fbb74ab01863a9941`.
 
 ## Public process contract
 
@@ -80,7 +80,7 @@ clean evidence or enter retained results. Timely EOSE disables initial deadline
 and keeps lease live through blocked stdout. Stop retires leases independently
 of output, while pending record must finish or fail before successful output.
 
-SDK replay automatically runs both `process` and `live_process`. Each suite must
+SDK replay automatically runs `process`, `live_process` and `publish_process`. Each suite must
 succeed and report a nonzero passing count. Missing/empty suites fail closed.
 
 ## Report retirement ordering
@@ -93,4 +93,4 @@ including invalid and duplicate frame counts. In-flight work that began before
 initial deadline can finish before timer runs; timers remain scheduling dependent.
 Output waits and network work remain asynchronous. Each source still owns its
 own deadline and stop control; no source waits for sibling completion to retire.
-Finite reads retain their previous executor path and SDK pin.
+Finite reads retain their previous executor path. Finite/live reads share current SDK pin above.

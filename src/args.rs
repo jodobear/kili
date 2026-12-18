@@ -13,12 +13,19 @@ Newest first, ascending ID ties, dedup IDs, limit after filtering.
 Exit 0: clean EOSE, including empty. 2: usage. 1: partial/failure.
 EOSE describes relay termination, never coverage.
 Unlike nak: required bounded filters, loopback only, verified signed events,
-structured source outcomes, no signing or publication.
+structured source outcomes, no signing.
 --live: bounded JSONL snapshot windows and independent relay updates.
 EOSE stays live. Initial EOSE deadline uses --timeout-ms.
 Stop with stdin stop newline or EOF. Final event records include sources.
 Snapshots may coalesce revisions; coverage always unknown.
 Output writes bounded to 500 ms. Exit 0 requires clean sources on stop.
+
+publish --timeout-ms MS URL [URL ...]: one pre-signed event on stdin through EOF.
+Input and outbound EVENT each <=65536 bytes. Original seven fields only.
+ID/signature verified before contact. Same timeout and URL bounds.
+JSONL per destination: type, relay, id, outcome, message.
+Outcomes: accepted, rejected, unsent, unknown. Unknown never permits retry.
+Exit 0 iff all accepted; 1 otherwise; 2 invalid usage/input before contact.
 
 Example:
   applecider-cli req --author 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798 --kind 1 --limit 20 --timeout-ms 1000 ws://127.0.0.1:7777/
@@ -26,6 +33,7 @@ Example:
 
 pub struct Args {
     pub live: bool,
+    pub publish: bool,
     pub filter: Filter,
     pub limit: usize,
     pub timeout: u64,
@@ -34,11 +42,16 @@ pub struct Args {
 
 impl Args {
     pub fn parse(args: Vec<String>) -> Result<Option<Self>, &'static str> {
-        if args == ["--help"] || args == ["-h"] || args == ["req", "--help"] {
+        if args == ["--help"]
+            || args == ["-h"]
+            || args == ["req", "--help"]
+            || args == ["publish", "--help"]
+        {
             return Ok(None);
         }
-        if args.first().map(String::as_str) != Some("req") {
-            return Err("expected req; use --help");
+        let publish = args.first().map(String::as_str) == Some("publish");
+        if !publish && args.first().map(String::as_str) != Some("req") {
+            return Err("expected req or publish; use --help");
         }
         let (mut author, mut kind, mut limit, mut timeout) = (None, None, None, None);
         let mut urls = Vec::new();
@@ -46,7 +59,7 @@ impl Args {
         let mut it = args.into_iter().skip(1);
         while let Some(arg) = it.next() {
             if arg == "--live" {
-                if live {
+                if publish || live {
                     return Err("duplicate option");
                 }
                 live = true;
@@ -59,6 +72,9 @@ impl Args {
                 "--timeout-ms" => Some(&mut timeout),
                 _ => None,
             };
+            if publish && matches!(arg.as_str(), "--author" | "--kind" | "--limit") {
+                return Err("unknown publication option");
+            }
             if let Some(slot) = slot {
                 if slot.is_some() {
                     return Err("duplicate option");
@@ -87,6 +103,20 @@ impl Args {
                 }
             }
         }
+        let timeout = number(&timeout.ok_or("--timeout-ms required")?, 60000)?;
+        if urls.is_empty() {
+            return Err("explicit relay URL required");
+        }
+        if publish {
+            return Ok(Some(Self {
+                live: false,
+                publish,
+                filter: Filter::default(),
+                limit: 1,
+                timeout,
+                urls,
+            }));
+        }
         let author = author.ok_or("--author required")?;
         if author.len() != 64
             || !author
@@ -99,12 +129,9 @@ impl Args {
             return Err("--kind 1 required");
         }
         let limit = number(&limit.ok_or("--limit required")?, 1000)? as usize;
-        let timeout = number(&timeout.ok_or("--timeout-ms required")?, 60000)?;
-        if urls.is_empty() {
-            return Err("explicit relay URL required");
-        }
         Ok(Some(Self {
             live,
+            publish,
             filter: Filter {
                 authors: Some(vec![author]),
                 kinds: Some(vec![1]),
