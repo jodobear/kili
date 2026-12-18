@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
-PIN = "abca682bb9deedab0e4b907c29dbcd75ecc7df1c"
+PIN = "b2f71b8a948208599e9f2e0fbb74ab01863a9941"
 
 class ReplayControls(unittest.TestCase):
     def test_each_suite_requires_nonzero_success(self):
