@@ -16,28 +16,18 @@ use tokio::{
 
 type Report = RelayFetch<FetchError<Nip01Codec<ManagedSocket>>>;
 struct Source {
-    lease: Option<Live<FetchError<Nip01Codec<ManagedSocket>>>>,
+    state: tokio::sync::watch::Receiver<(Option<Report>, Option<&'static str>)>,
     report: Option<Report>,
     end: Option<&'static str>,
-    deadline: Instant,
     last: Option<Value>,
 }
 impl Source {
     fn update(&mut self) {
-        if let Some(lease) = &self.lease {
-            let report = lease.report();
-            match report.end {
-                Some(FetchEnd::Closed { .. }) => self.end = Some("closed"),
-                Some(FetchEnd::Failed(_)) => self.end = Some("failure"),
-                None if Instant::now() >= self.deadline => self.end = Some("timeout"),
-                _ => {}
-            }
-            self.report = Some(report);
-            if self.end.is_some() {
-                self.lease = None;
-            }
-        }
+        let (report, end) = self.state.borrow().clone();
+        self.report = report;
+        self.end = end;
     }
+
     fn evidence(&self, url: &str, terminal: bool, uncertain: bool) -> Value {
         let r = self.report.as_ref();
         let eose = r.is_some_and(|r| matches!(r.end, Some(FetchEnd::Eose)));
@@ -98,10 +88,14 @@ async fn write(value: Value) -> Result<(), Error> {
 }
 async fn stop() -> Result<&'static str, Error> {
     let mut input = tokio::io::stdin();
-    for expected in b"stop\n" {
+    for (index, expected) in b"stop\n".iter().enumerate() {
         let mut byte = [0];
         if input.read(&mut byte).await? == 0 {
-            return Ok("eof");
+            return if index == 0 {
+                Ok("eof")
+            } else {
+                Err("incomplete stdin stop command".into())
+            };
         }
         if byte[0] != *expected {
             return Err("expected stdin stop newline or EOF".into());
@@ -120,6 +114,45 @@ fn snapshot(page: &applecider::store::Timeline, previous: Option<u64>) -> Value 
     let events: Vec<_> = page.events.iter().map(|e| e.as_event()).collect();
     json!({"type":"snapshot", "revision":page.revision, "coalesced":page.revision > previous.unwrap_or(0).saturating_add(1),
         "coverage":"unknown", "events":events})
+}
+// One owner per lease. Report changes and deadline never wait for output.
+async fn monitor(
+    mut lease: Live<FetchError<Nip01Codec<ManagedSocket>>>,
+    deadline: Instant,
+    state: tokio::sync::watch::Sender<(Option<Report>, Option<&'static str>)>,
+    mut control: tokio::sync::watch::Receiver<Option<Result<&'static str, String>>>,
+) {
+    let mut eose = false;
+    loop {
+        let report = lease.report();
+        let end = match &report.end {
+            Some(FetchEnd::Closed { .. }) => Some("closed"),
+            Some(FetchEnd::Failed(_)) => Some("failure"),
+            Some(FetchEnd::Eose) => {
+                eose = true;
+                None
+            }
+            None => None,
+        };
+        state.send_replace((Some(report), end));
+        if end.is_some() || control.borrow().is_some() {
+            return;
+        }
+        tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(deadline), if !eose => {
+                state.send_replace((Some(lease.report()),Some("timeout")));
+                return;
+            }
+            _ = control.changed() => {},
+            changed = lease.changed() => {
+                if changed.is_err() {
+                    state.send_replace((Some(lease.report()),Some("failure")));
+                    return;
+                }
+            }
+        }
+    }
 }
 pub async fn run(args: args::Args) -> Result<bool, Error> {
     let connection = ConnectionConfig {
@@ -144,34 +177,50 @@ pub async fn run(args: args::Args) -> Result<bool, Error> {
     let (client, driver) = WebSocketClient::open(store, Capacity::new(8)?, || 0);
     let network = tokio::spawn(network);
     let owner = tokio::spawn(driver);
+    let (control_tx, mut control) = tokio::sync::watch::channel(None);
+    let input_control = control_tx.clone();
+    let input = tokio::spawn(async move {
+        let result = tokio::select! {
+            r = stop() => r.map_err(|e|e.to_string()),
+            _ = tokio::signal::ctrl_c() => Err("interrupted; requests stopped".into()),
+        };
+        input_control.send_replace(Some(result));
+    });
+    let mut monitors = Vec::new();
     let mut sources = Vec::new();
     for relay in &relays {
         let deadline = Instant::now() + Duration::from_millis(args.timeout);
-        let lease = client.follow(relay, args.filter.clone()).await.ok();
-        let end = lease.is_none().then_some("failure");
+        let (state, rx) = tokio::sync::watch::channel((None, None));
+        match client.follow(relay, args.filter.clone()).await {
+            Ok(lease) => monitors.push(tokio::spawn(monitor(
+                lease,
+                deadline,
+                state,
+                control.clone(),
+            ))),
+            Err(_) => {
+                state.send_replace((None, Some("failure")));
+            }
+        }
         sources.push(Source {
-            lease,
+            state: rx,
             report: None,
-            end,
-            deadline,
+            end: None,
             last: None,
         });
     }
     let size = Capacity::new(args.limit)?;
     let mut revision = None;
     let result = async {
-        let stop = stop();
-        tokio::pin!(stop);
-        let interrupt = tokio::signal::ctrl_c();
-        tokio::pin!(interrupt);
         let mut tick = tokio::time::interval(Duration::from_millis(10));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             // Finish each JSONL write before honoring stop. Cancelling write_all
             // can otherwise leave a partial record followed by successful output.
             tokio::select! {
-                r = &mut stop => return r,
-                _ = &mut interrupt => return Err("interrupted; requests stopped".into()),
+                _ = control.changed() => {
+                    if let Some(result) = control.borrow().clone() {return result.map_err(Error::from);}
+                },
                 _ = tick.tick() => {}
             }
             for source in &mut sources {
@@ -197,16 +246,27 @@ pub async fn run(args: args::Args) -> Result<bool, Error> {
     }
     .await;
     // Always retire both owners, including cancelled or stalled output writes.
+    control_tx.send_replace(Some(Ok("sources-ended")));
+    input.abort();
+    let _ = input.await;
+    let mut monitor_error = None;
+    for task in monitors {
+        if let Err(error) = task.await {
+            monitor_error = Some(error);
+        }
+    }
     client.shutdown();
     let store = owner.await;
     for source in &mut sources {
         source.update();
-        source.lease = None;
     }
     pool.shutdown();
     let drained = network.await;
     let store = store?;
     drained??;
+    if let Some(error) = monitor_error {
+        return Err(error.into());
+    }
     let reason = result?;
     let uncertain = uncertain(&sources);
     let page = store.timeline(&args.filter, size);

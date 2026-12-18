@@ -624,3 +624,343 @@ async fn each_dirty_evidence_class_prevents_clean_stop() {
         p.await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn truncated_stop_prefixes_fail_but_empty_eof_and_full_stop_succeed() {
+    for (input, expected) in [
+        (b"".as_slice(), 0),
+        (b"s", 1),
+        (b"st", 1),
+        (b"sto", 1),
+        (b"stop", 1),
+        (b"stop\n", 0),
+    ] {
+        let (url, p) = peer("live", vec![]).await;
+        let mut child = command(&[url]).spawn().unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        timeout(Duration::from_secs(2), async {
+            loop {
+                let r: Value =
+                    serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                if r["eose"] == true {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        let (code, _) = finish(child, input).await;
+        assert_eq!(code, expected, "input {input:?}");
+        p.await.unwrap();
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn full_pipe() -> (std::io::PipeReader, std::io::PipeWriter, usize) {
+    let (read, write) = std::io::pipe().unwrap();
+    let output=std::process::Command::new("python3").args(["-c","import fcntl,os; n=fcntl.fcntl(0,fcntl.F_GETPIPE_SZ); assert os.write(0,b'x'*n)==n; print(n)"])
+        .stdin(write.try_clone().unwrap()).output().unwrap();
+    assert!(output.status.success());
+    let n = String::from_utf8(output.stdout)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    (read, write, n)
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn full_unread_stderr_cannot_block_error_exit() {
+    let (_reader, writer, _) = full_pipe();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/", listener.local_addr().unwrap());
+    let mut child = command(&[url])
+        .stdout(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .unwrap(),
+        )
+        .stderr(writer)
+        .spawn()
+        .unwrap();
+    let _stdin = child.stdin.take();
+    assert_eq!(
+        timeout(Duration::from_secs(2), child.wait())
+            .await
+            .expect("failed stdout plus full stderr")
+            .unwrap()
+            .code(),
+        Some(1)
+    );
+    drop(listener);
+    for stdout_failure in [false, true] {
+        let (_reader, writer, _) = full_pipe();
+        let (url, p) = peer("live", vec![]).await;
+        let mut child = command(&[url]).stderr(writer).spawn().unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        timeout(Duration::from_secs(2), async {
+            loop {
+                let r: Value =
+                    serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                if r["eose"] == true {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        // Closing stdout forces final-output failure; invalid input tests diagnostics.
+        if stdout_failure {
+            drop(lines);
+            child.stdin.take();
+        } else {
+            child
+                .stdin
+                .as_mut()
+                .unwrap()
+                .write_all(b"private-control-input\n")
+                .await
+                .unwrap();
+        }
+        let _stdin = child.stdin.take();
+        assert_eq!(
+            timeout(Duration::from_secs(2), child.wait())
+                .await
+                .expect("bounded stderr exit")
+                .unwrap()
+                .code(),
+            Some(1)
+        );
+        p.await.unwrap();
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn initial_deadline_and_timely_eose_progress_with_full_stdout() {
+    use std::io::Read;
+    for blocked in [false, true] {
+        for timely in [false, true] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("ws://{}/", listener.local_addr().unwrap());
+            let (ready, admitted) = tokio::sync::oneshot::channel();
+            let p = tokio::spawn(async move {
+                let (tcp, _) = listener.accept().await.unwrap();
+                let mut ws = accept_async(tcp).await.unwrap();
+                let r: Value =
+                    serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap())
+                        .unwrap();
+                if timely {
+                    ws.send(Message::text(json!(["EOSE", r[1]]).to_string()))
+                        .await
+                        .unwrap();
+                }
+                ready.send(()).unwrap();
+                if !timely {
+                    // Deadline must retire subscription before late EOSE, without stdout drain.
+                    let close = timeout(Duration::from_millis(170), async {
+                        loop {
+                            match ws.next().await {
+                                Some(Ok(Message::Text(t)))
+                                    if serde_json::from_str::<Value>(&t).unwrap()[0] == "CLOSE" =>
+                                {
+                                    break;
+                                }
+                                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                                _ => {}
+                            }
+                        }
+                    })
+                    .await;
+                    // Still send late frames if socket permits. They must never enter store.
+                    tokio::time::sleep(Duration::from_millis(40)).await;
+                    let _ = ws
+                        .send(Message::text(json!(["EOSE", r[1]]).to_string()))
+                        .await;
+                    let _ = ws
+                        .send(Message::text(
+                            json!(["EVENT", r[1], note("late", 100)]).to_string(),
+                        ))
+                        .await;
+                    assert!(close.is_ok(), "deadline waited for stdout");
+                }
+                timeout(Duration::from_secs(3), async {
+                    while let Some(frame) = ws.next().await {
+                        if matches!(frame, Ok(Message::Close(_)) | Err(_)) {
+                            break;
+                        }
+                    }
+                })
+                .await
+                .unwrap();
+            });
+            let (mut read, writer, n) = if blocked {
+                full_pipe()
+            } else {
+                let (r, w) = std::io::pipe().unwrap();
+                (r, w, 0)
+            };
+            let mut cmd = command(&[url]);
+            // Existing helper uses 200ms; this case needs 100ms.
+            let mut argv: Vec<_> = cmd.as_std().get_args().map(|s| s.to_owned()).collect();
+            let index = argv.iter().position(|s| s == "--timeout-ms").unwrap() + 1;
+            argv[index] = "100".into();
+            cmd = Command::new(env!("CARGO_BIN_EXE_applecider-cli"));
+            let mut child = cmd
+                .args(argv)
+                .stdin(Stdio::piped())
+                .stdout(writer)
+                .stderr(Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            drop(cmd);
+            admitted.await.unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let reader = tokio::task::spawn_blocking(move || {
+                let mut padding = vec![0; n];
+                read.read_exact(&mut padding).unwrap();
+                let mut bytes = Vec::new();
+                read.read_to_end(&mut bytes).unwrap();
+                bytes
+            });
+            let sent = child.stdin.as_mut().unwrap().write_all(b"stop\n").await;
+            if timely {
+                sent.unwrap();
+            }
+            child.stdin.take();
+            assert_eq!(
+                timeout(Duration::from_secs(3), child.wait())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .code(),
+                Some(if timely { 0 } else { 1 }),
+                "blocked={blocked}, timely={timely}"
+            );
+            let bytes = reader.await.unwrap();
+            let rows: Vec<Value> = String::from_utf8(bytes)
+                .unwrap()
+                .lines()
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect();
+            assert!(
+                !rows.iter().any(|r| r["type"] == "event"),
+                "late event admitted"
+            );
+            assert_eq!(rows.last().unwrap()["clean"], timely);
+            p.await.unwrap();
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn stop_and_sibling_timeout_retire_leases_before_stdout_drain() {
+    use std::io::Read;
+    let valid = note("before stop", 5);
+    let mut urls = Vec::new();
+    let mut tasks = Vec::new();
+    let mut ready = Vec::new();
+    let mut closed = Vec::new();
+    for live in [true, false] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        urls.push(format!("ws://{}/", listener.local_addr().unwrap()));
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        ready.push(rx);
+        let (cx, cr) = tokio::sync::oneshot::channel();
+        closed.push(cr);
+        let event = valid.clone();
+        tasks.push(tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut ws = accept_async(tcp).await.unwrap();
+            let r: Value =
+                serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+            if live {
+                ws.send(Message::text(json!(["EOSE", r[1]]).to_string()))
+                    .await
+                    .unwrap();
+                ws.send(Message::text(json!(["EVENT", r[1], event]).to_string()))
+                    .await
+                    .unwrap();
+            }
+            tx.send(()).unwrap();
+            timeout(Duration::from_secs(2), async {
+                loop {
+                    match ws.next().await {
+                        Some(Ok(Message::Text(t)))
+                            if serde_json::from_str::<Value>(&t).unwrap()[0] == "CLOSE" =>
+                        {
+                            break;
+                        }
+                        Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                        _ => {}
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            cx.send(()).unwrap();
+        }));
+    }
+    let (mut read, writer, n) = full_pipe();
+    let mut cmd = command(&urls);
+    // 200ms initial deadline. Keep output blocked past that deadline.
+    let mut child = cmd.stdout(writer).spawn().unwrap();
+    drop(cmd);
+    for r in ready {
+        r.await.unwrap();
+    }
+    timeout(Duration::from_millis(350), closed.pop().unwrap())
+        .await
+        .expect("silent sibling deadline independent of stdout")
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"stop\n")
+        .await
+        .unwrap();
+    child.stdin.take();
+    timeout(Duration::from_millis(100), closed.pop().unwrap())
+        .await
+        .expect("stop independent of stdout")
+        .unwrap();
+    let reader = tokio::task::spawn_blocking(move || {
+        let mut pad = vec![0; n];
+        read.read_exact(&mut pad).unwrap();
+        let mut b = Vec::new();
+        read.read_to_end(&mut b).unwrap();
+        b
+    });
+    assert_eq!(
+        timeout(Duration::from_secs(3), child.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .code(),
+        Some(1)
+    );
+    let bytes = reader.await.unwrap();
+    let rows: Vec<Value> = String::from_utf8(bytes)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert!(
+        rows.iter().any(|r| r["type"] == "event"
+            && r["event"] == valid
+            && r["sources"] == json!([urls[0]]))
+    );
+    assert!(
+        rows.iter()
+            .any(|r| r["relay"] == urls[1] && r["end"] == "timeout")
+    );
+    assert_eq!(rows.last().unwrap()["type"], "stopped");
+    for t in tasks {
+        t.await.unwrap();
+    }
+}
