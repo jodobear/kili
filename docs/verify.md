@@ -8,7 +8,8 @@ applecider-cli verify --help
 
 No relay, credential or signer access. Default mode reads one event object
 through EOF; pretty JSON allowed. `--jsonl` processes one event per LF-delimited
-record, flushes its result before reading further records. Final nonempty record
+record, flushes each result before processing next record. Reads may consume
+later lines within the 4096-byte chunk. Final nonempty record
 needs no LF. Duplicate records each get a result. Empty stream fails exit 1;
 JSONL empty stream emits no records. Blank lines are invalid records. Trailing LF
 adds no extra record. CR counts as input, including CRLF; JSON whitespace allowed.
