@@ -535,29 +535,40 @@ async fn host_reply(
     mut request: pipe::Receiver,
     mut reply: pipe::Sender,
     peer: &tokio::net::TcpListener,
+    expect_publish: bool,
 ) {
-    let mut bytes = Vec::new();
-    loop {
-        let mut byte = [0];
-        tokio::select! {
-            _ = peer.accept() => panic!("relay contact before signed reply"),
-            n = pipe_io(request.read(&mut byte)) => { assert_eq!(n.unwrap(),1); bytes.push(byte[0]); },
-        }
-        if bytes.ends_with(b"\n") {
-            break;
-        }
+    let event = fixture();
+    let expected = json!({
+        "type": "sign-request", "version": 1, "correlation": "a".repeat(64),
+        "mode": "sign-later", "id": event.id, "pubkey": event.pubkey,
+        "draft": originals(&event), "due": 60, "expires": 120,
+        "relays": [format!("ws://{}/", peer.local_addr().unwrap())],
+    });
+    let expected = format!("{expected}\n");
+    let mut bytes = vec![0; expected.len()];
+    tokio::select! {
+        biased;
+        _ = peer.accept() => panic!("relay contact before signed reply"),
+        () = async {
+            pipe_io(request.read_exact(&mut bytes)).await.unwrap();
+            assert_eq!(bytes, expected.as_bytes());
+            reply.write_all(&response()).await.unwrap();
+        } => {}
     }
-    let value: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(value["type"], "sign-request");
-    assert_eq!(value["id"], fixture().id);
-    assert_eq!(value["draft"], originals(&fixture()));
-    assert_eq!(value["due"], 60);
-    assert_eq!(value["expires"], 120);
-    reply.write_all(&response()).await.unwrap();
     drop(reply);
-    let mut remaining = Vec::new();
-    drain_pipe(&mut request, &mut remaining).await.unwrap();
-    assert!(remaining.is_empty(), "exactly one request");
+    // A duplicate request writer can outlive publication. EOF still has to arrive.
+    tokio::join!(
+        async {
+            let mut remaining = Vec::new();
+            drain_pipe(&mut request, &mut remaining).await.unwrap();
+            assert!(remaining.is_empty(), "exactly one request");
+        },
+        async {
+            if expect_publish {
+                accepted(peer).await;
+            }
+        }
+    );
 }
 async fn accepted(peer: &tokio::net::TcpListener) {
     use futures::{SinkExt, StreamExt};
@@ -608,7 +619,7 @@ async fn owner_signed_save_faults_precede_every_reservation() {
             let dispatch = dispatch_signer(
                 &trial.opts, execution, Stage::SignSaveCommit(fault), Some("storage-failed")
             );
-            let host = host_reply(request, reply, &trial.peer);
+            let host = host_reply(request, reply, &trial.peer, false);
             let (result, ()) = tokio::time::timeout(Duration::from_secs(3), async {
                 tokio::select! {
                     _ = trial.peer.accept() => panic!("forbidden relay contact before durable signed result"),
@@ -709,12 +720,7 @@ async fn owner_after_reply_and_signed_sync_wall_stop_permission_matrix() {
                     _ => unreachable!(),
                 };
                 let positive = expected.is_none();
-                let server = async {
-                    host_reply(request, reply, &trial.peer).await;
-                    if positive {
-                        accepted(&trial.peer).await;
-                    }
-                };
+                let server = host_reply(request, reply, &trial.peer, positive);
                 let (result, ()) = tokio::time::timeout(Duration::from_secs(4), async {
                     tokio::join!(
                         dispatch_signer(&trial.opts, execution, barrier, expected),
@@ -1277,8 +1283,19 @@ async fn adapter_invalid_complete_frame_terminal_before_eof() {
 
 #[tokio::test]
 async fn owner_positive_observes_signed_snapshot_before_first_reservation() {
+    signed_snapshot(false).await;
+}
+
+#[tokio::test]
+async fn owner_ack_while_request_writer_remains_open() {
+    signed_snapshot(true).await;
+}
+
+async fn signed_snapshot(hold_writer: bool) {
     let trial = Trial::new().await;
     let (pipes, request, reply) = pipes();
+    let duplicate = pipes.request.as_fd().try_clone_to_owned().unwrap();
+    let writer = hold_writer.then_some(duplicate);
     let observed = Rc::new(std::cell::RefCell::new(Vec::new()));
     let seen = observed.clone();
     let path = trial.opts.job.clone();
@@ -1311,11 +1328,13 @@ async fn owner_positive_observes_signed_snapshot_before_first_reservation() {
     };
     let (result, ()) = tokio::time::timeout(Duration::from_secs(3), async {
         tokio::join!(
-            dispatch_signer(&trial.opts, execution, Stage::PeerDurable(0), None),
             async {
-                host_reply(request, reply, &trial.peer).await;
-                accepted(&trial.peer).await;
-            }
+                let result =
+                    dispatch_signer(&trial.opts, execution, Stage::PeerDurable(0), None).await;
+                drop(writer);
+                result
+            },
+            host_reply(request, reply, &trial.peer, true)
         )
     })
     .await
