@@ -24,4 +24,4 @@ public API map and compatibility scope.
 
 Linux [scheduled publication](docs/schedule.md): explicit create/show/cancel/run,
 verified pre-signed event, durable private storage. Intent grants no execution
-permission. No executor, relay contact or signing.
+permission. Run requires fresh exact ID and sole-destination grant. No signing or retries.

@@ -222,8 +222,8 @@ Path regressions cover show/cancel alias suffix rejection with target unchanged,
 create no-replacement including dangling aliases, direct-path success, named-child
 requirements and private direct-parent policy across dot/separator spellings.
 
-SDK replay gates both schedule suites separately. Fifteen mocked Cargo cases
-require seven nonempty successful suites and reject each suite empty/failure.
+SDK replay gates each schedule suite separately. Nineteen mocked Cargo cases
+require nine nonempty successful suites and reject each suite empty/failure.
 Run `python3 -B dev/test-check-sdk.py` after committing, runner archives HEAD.
 Native full/fmt/strict Clippy/build and existing read/publication E2Es remain required.
 Parent owns independent review and actual downstream replay.
