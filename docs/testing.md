@@ -341,9 +341,9 @@ Frozen `acceptance/g4.rs`, SHA256
 `f6a64eb75d9a670bd954c7f19e9ab60eedb47d6843703159a7dc4f64ef11d93f`,
 owns 47 cases. Fixtures copied byte-for-byte from reviewed independent acceptance.
 Opt-in target requires `CLI_UNDER_TEST` and private `SCHEDULE_TEST_ROOT`; command
-sets both. Serial execution prevents concurrent ephemeral-port reuse from
-invalidating frozen listener-refusal observations. Failed parallel run retained
-outside repo; no frozen assertion changed. Independent standalone runner remains
+sets both. Run serially. Frozen closure oracle reconnects to recently released
+ephemeral ports; parallel run produced listener-refusal failures. Cause remains
+unconfirmed. Failed parallel run retained outside repo; no assertion changed. Independent standalone runner remains
 separate from local command.
 
 ```sh

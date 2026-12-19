@@ -30,7 +30,7 @@ Use publication's explicit destination policy: 1..=8 distinct canonical loopback
 port required, including port 80, which canonicalizes away. No DNS, TLS,
 credentials, non-root paths, queries, fragments, implicit relays or public IPs.
 
-Every scored command emits one LF-terminated JSON object. Create/cancel success:
+Legacy signed-mode commands emit one LF-terminated JSON object. Create/cancel success:
 
 ```json
 {"type":"schedule","action":"create","state":"scheduled","id":"VERIFIED_ID","error":null}
