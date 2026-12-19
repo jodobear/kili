@@ -114,16 +114,17 @@ async fn adapter_partial_request_same_deadline_with_real_backpressure() {
     let mut freed = [0; 4096];
     request.read_exact(&mut freed).await.unwrap();
     assert_eq!(freed, [b'p'; 4096]);
-    let wire = format!(
-        "{}\n",
-        json!({"draft":{"content":"x".repeat(padding+8192)}})
-    )
-    .into_bytes();
-    let mut partial = false;
+    let filler =
+        pipe::Sender::from_owned_fd(pipes.request.as_fd().try_clone_to_owned().unwrap()).unwrap();
+    let mut intent = originals(&fixture());
+    intent["content"] = json!("x".repeat(8192));
+    let event = draft(intent.to_string().as_bytes()).unwrap();
+    assert!(ClientMessage::Event(event.clone()).to_json().unwrap().len() <= 65536);
     let grant = grant();
-    let event = fixture();
-    let future = pipes.exchange(&wire, &grant, &event, quiet_stop(), &mut partial);
-    tokio::pin!(future);
+    let wire = format!("{}\n", json!({"type":"sign-request","version":1,"correlation":grant.correlation,"mode":"sign-later","id":event.id,"pubkey":event.pubkey,"draft":intent,"due":0,"expires":u64::MAX,"relays":["ws://127.0.0.1:17777/"]})).into_bytes();
+    assert!(wire.len() > 4096 && wire.len() <= 131072);
+    let mut partial = false;
+    let mut future = Box::pin(pipes.exchange(&wire, &grant, &event, quiet_stop(), &mut partial));
     assert!(future.as_mut().now_or_never().is_none());
     tokio::task::yield_now().await;
     assert!(future.as_mut().now_or_never().is_none());
@@ -136,6 +137,14 @@ async fn adapter_partial_request_same_deadline_with_real_backpressure() {
         actual[0], wire[0],
         "actual production request byte witnessed"
     );
+    filler.writable().await.unwrap();
+    loop {
+        match filler.try_write(&[b'p'; 4096]) {
+            Ok(n) => assert!(n > 0),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(e) => panic!("{e}"),
+        }
+    }
     assert!(future.as_mut().now_or_never().is_none());
     tokio::time::advance(Duration::from_millis(499)).await;
     assert!(future.as_mut().now_or_never().is_none());
@@ -143,6 +152,11 @@ async fn adapter_partial_request_same_deadline_with_real_backpressure() {
     assert_eq!(
         future.as_mut().now_or_never().unwrap().err(),
         Some("signer-timeout")
+    );
+    drop(future);
+    assert!(
+        partial,
+        "deadline expired while real legal request remained incomplete"
     );
 }
 struct Trial {
