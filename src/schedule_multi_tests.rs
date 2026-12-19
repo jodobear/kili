@@ -70,6 +70,24 @@ impl Trial {
     }
     fn snapshot(&self, expected: &[&str]) {
         let job = Job::read(&self.opts.job).unwrap();
+        let fixture: Value =
+            serde_json::from_str(include_str!("../dev/publish.pinned.json")).unwrap();
+        assert_eq!(
+            serde_json::to_value(&job.event).unwrap(),
+            fixture["fixtures"][0]
+        );
+        if let Some(attempts) = &job.attempts {
+            for attempt in attempts {
+                assert_eq!(
+                    attempt.message.as_deref(),
+                    if attempt.outcome == "accepted" {
+                        Some("exact\\text\u{7f}\u{85}")
+                    } else {
+                        None
+                    }
+                );
+            }
+        }
         if expected.is_empty() {
             assert_eq!(job.state, "scheduled");
             assert!(job.attempts.is_none());
