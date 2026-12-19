@@ -825,6 +825,7 @@ async fn actual_shutdown_failure(index: usize, latched_stop: bool) {
         .boxed()
         .shared(),
     );
+    let stop = execution.stop.as_ref().unwrap().clone();
     execution.publication = Some(Box::new(move |at, publication| {
         if at == index {
             assert!(
@@ -838,6 +839,10 @@ async fn actual_shutdown_failure(index: usize, latched_stop: bool) {
             publication.shutdown_ok = false;
             if latched_stop {
                 tx.take().unwrap().send(()).unwrap();
+                assert!(
+                    crate::publish::stopped(&stop),
+                    "shared stop latched before refusal"
+                );
             }
         }
     }));
