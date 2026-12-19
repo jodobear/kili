@@ -119,6 +119,13 @@ impl Job {
         drop(child.stdin.take());
         let out = finish(child).await;
         assert_eq!(out.status.code(), Some(exit));
+        assert!(
+            !out.stdout
+                .windows(b"sign-request".len())
+                .any(|w| w == b"sign-request"),
+            "forbidden repeated sign-request: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
         serde_json::from_slice(&out.stdout).unwrap()
     }
     async fn no_repeat(&self) {

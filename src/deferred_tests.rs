@@ -1076,3 +1076,45 @@ async fn stored_deferred_duplicate_member_never_silently_collapses() {
     fs::write(&path, changed).unwrap();
     assert_eq!(Job::read(&trial.opts.job).err(), Some("invalid-job"));
 }
+
+#[tokio::test]
+async fn owner_post_claim_backward_window_never_emits_prompt() {
+    let trial = Trial::new().await;
+    let (pipes, mut request, _reply) = pipes();
+    let time = Rc::new(Cell::new(60));
+    let changed = time.clone();
+    let mut execution = Execution {
+        signer_pipes: Some(pipes),
+        clock: Some(Box::new(move || Ok(time.get()))),
+        checkpoint: Some(Box::new(move |stage| {
+            if stage == Stage::SignClaimDurable {
+                changed.set(59);
+            }
+            Ok(())
+        })),
+        ..Default::default()
+    };
+    let result = dispatch_with(&trial.opts, &mut execution).await;
+    let mut bytes = Vec::new();
+    request.read_to_end(&mut bytes).await.unwrap();
+    assert!(
+        bytes.is_empty(),
+        "forbidden post-sync prompt, {} bytes: {}",
+        bytes.len(),
+        String::from_utf8_lossy(&bytes)
+    );
+    assert_eq!(result.err(), Some("not-due"));
+    trial.snapshot("consumed", "unknown");
+    assert_eq!(fresh(&trial.opts.job, "show").await["attempts"], json!([]));
+    for action in ["run", "cancel"] {
+        assert_eq!(
+            fresh(&trial.opts.job, action).await["error"],
+            "already-consumed"
+        );
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(10), trial.peer.accept())
+            .await
+            .is_err()
+    );
+}
