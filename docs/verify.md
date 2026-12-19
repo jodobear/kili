@@ -61,8 +61,13 @@ may leave incomplete/missing records. Consumers must check process exit.
 Nak-style workflows still require this CLI's documented arguments and schemas.
 No drop-in compatibility claim for any nak version. This CLI requires bounded
 kind-1 author requests and explicit loopback destinations for network commands;
-JSONL reports verified evidence and uncertainty. Publication accepts pre-signed
-events only. Offline verification accepts original event objects only and returns
-indexed five-key records. No arbitrary filters, signing, scheduled sends, ambient
-relays or Internet destinations. See [finite](req.md), [live](live-req.md) and
-[publication](publish.md) contracts before adapting scripts.
+JSONL reports verified evidence and uncertainty. `publish` accepts pre-signed
+events only. Linux [scheduled publication](schedule.md) also supports unsigned
+intent with `--mode sign-later` and an independently authorized host-supplied
+signature through private pipes. Run requires fresh exact grants for the complete
+ordered destination list; sign-later adds key, correlation and signer-pipe checks.
+The CLI never signs or launches a signer. Offline verification accepts original
+event objects only and returns indexed five-key records. No arbitrary filters,
+ambient relays, Internet destinations, daemon or automatic retries. See
+[finite](req.md), [live](live-req.md), [publication](publish.md) and
+[schedule](schedule.md) contracts before adapting scripts.
