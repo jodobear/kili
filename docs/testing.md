@@ -487,3 +487,9 @@ has three-second bound and kill-on-drop. These limits do not preempt synchronous
 filesystem calls. `dev/check-g4` verifies locally in-process; external watchdog
 and abnormal process-group cleanup need separate evidence. No new supervisor,
 production timeout flag or cross-platform claim.
+
+## Independent host authorization
+
+After building the trusted CLI, run `CLI_UNDER_TEST="$PWD/target/debug/applecider-cli" python3 -B dev/test-schedule-host.py`.
+The [host guide](schedule-host.md) describes independent policy, reload cutoffs and
+restart/contact-count acceptance. CI runs this check after the native build.
