@@ -1,8 +1,9 @@
 use super::*;
+use crate::process_test::GuardedSpawn;
 use std::sync::atomic::{AtomicUsize, Ordering};
-struct Scratch(PathBuf);
+pub(super) struct Scratch(pub(super) PathBuf);
 impl Scratch {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let path = std::env::temp_dir().join(format!(
             "schedule-commit-{}-{}",
@@ -27,6 +28,7 @@ fn job() -> Job {
         state: "cancelled".into(),
         attempt: None,
         attempts: None,
+        deferred: None,
         event: checked_event(fixture["fixtures"][0].to_string().as_bytes()).unwrap(),
     }
 }
@@ -88,6 +90,8 @@ fn run_options(path: PathBuf, relay: String, event: &Event) -> Options {
         relays: vec![relay],
         allow_id: Some(event.id.clone()),
         timeout: 300,
+        deferred: false,
+        signer: None,
     }
 }
 fn scheduled(scratch: &Scratch, relay: String, due: u64, expires: u64) -> Options {
@@ -363,7 +367,7 @@ async fn sigkill_at_durable_start_and_after_matching_ack_never_resends() {
             .kill_on_drop(true);
             cmd
         };
-        let mut child = command(mode).spawn().unwrap();
+        let mut child = command(mode).guarded_spawn().unwrap();
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
         let barrier = async {
             loop {
@@ -403,7 +407,7 @@ async fn sigkill_at_durable_start_and_after_matching_ack_never_resends() {
         .await
         .unwrap();
         child.kill().await.unwrap(); // Tokio kill sends SIGKILL and reaps.
-        let shown = command("show").output().await.unwrap();
+        let shown = command("show").guarded_output().await.unwrap();
         assert!(shown.status.success());
         let output = String::from_utf8(shown.stdout).unwrap();
         let row: Value = output
@@ -415,7 +419,7 @@ async fn sigkill_at_durable_start_and_after_matching_ack_never_resends() {
             row["attempt"],
             json!({"relay":opts.relays[0], "outcome":"unknown", "message":null})
         );
-        let rerun = command("rerun").output().await.unwrap();
+        let rerun = command("rerun").guarded_output().await.unwrap();
         assert_eq!(rerun.status.code(), Some(1));
         assert!(
             String::from_utf8(rerun.stdout)

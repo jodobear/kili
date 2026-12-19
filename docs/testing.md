@@ -328,3 +328,192 @@ with `-O`; run fresh trusted publication/read handoffs through corrected supervi
 
 Schedule help regression checks `URL [URL ...]` and complete ordered grant wording,
 plus unchanged create/show/cancel syntax. Original G1/G2 process assertions remain.
+
+## Deferred-signature checks
+
+`dev/check-g4-suite` owns fresh default CLI build and protected private copy.
+It selects exactly one fresh non-test binary from Cargo JSON, follows returned
+nested target layout, rejects missing/stale/outside artifacts, logs image hash.
+Caller target artifacts stay untouched. Owner creates `$HOME/.cache/tmp`, exports
+TMPDIR/TMP/TEMP, uses own fresh target, mode-0700 CLI directory and empty private
+job root. Selected copy hash checked before tests and after each test command.
+
+`dev/check-g4` delegates to same owner with `--native`: full default-feature
+all-target native suite serially, then one exact 47-case G4 run serially. Native
+success requires positive pass count; ignored crash helpers remain allowed.
+Empty native or ignored-only native result refuses before G4. G4 listing runs no
+cases; require 47 unique listed names, identical passed names, exact summary with
+zero failed/ignored/measured/filtered. Changed copy or leftover jobs reject.
+
+CI retains original default native fmt/Clippy/test/build steps and permissions.
+Adds normal/optimized SDK/G4 runner controls plus selected `dev/check-g4-suite`
+gate, avoiding duplicate native execution there. Default native test concurrency
+stays unchanged. Serial scheduling stays scoped to additive command.
+
+SDK replay retains original nine resolution/nonzero suite gates, adds nonempty
+serial `deferred_process`, then same protected default-image G4 gate inside
+archived CLI/SDK pair. Commit first; replay archives HEAD. Each archive retains
+its own sources/fixtures/output; shared owner independently owns fresh build
+and image directories. Parent owns actual paired SDK replay and remote CI.
+
+`python3 -B dev/test-check-sdk.py` and optimized `python3 -O -B` variant need no
+adjacent SDK checkout. Strict inert Cargo/Git controls cover original scenarios,
+archive resolution, artifact ownership/identity/layout, command failures, exact
+G4 selection/results, private temp roots, caller sentinel preservation, native
+empty/ignored-only rejection and legitimate ignored-helper success. Current
+counts: 43 replay + 6 direct + 6 native scenarios, two unexpected-command probes.
+
+Frozen `acceptance/g4.rs`, SHA256
+`f6a64eb75d9a670bd954c7f19e9ab60eedb47d6843703159a7dc4f64ef11d93f`,
+owns 47 cases. Fixtures copied byte-for-byte from reviewed independent acceptance.
+Opt-in target requires `CLI_UNDER_TEST` and private `SCHEDULE_TEST_ROOT`; command
+sets both. Run serially. Frozen closure oracle reconnects to recently released
+ephemeral ports; parallel run produced listener-refusal failures. Cause remains
+unconfirmed. Failed parallel run retained outside repo; no assertion changed. Independent standalone runner remains
+separate from local command.
+
+```sh
+python3 -B dev/test-check-sdk.py
+python3 -O -B dev/test-check-sdk.py
+dev/check-g4
+dev/check-g4-suite
+cargo test --locked --offline --bin applecider-cli deferred:: -- --test-threads=1
+cargo test --locked --offline --test deferred_process -- --test-threads=1
+```
+
+Binary tests exercise real owner with compile-time-only pipe, clock, stop,
+checkpoint and supplied-grant revision hooks. Claim/signed-result commit faults
+cover write/file-sync/rename/directory-sync. Post-claim stop, clock/window,
+parent/job/state permissions/identities, frozen intent and ID/key/destination grant
+changes must emit zero request bytes, no reservation/contact. Fresh processes
+show consumed/unknown, refuse run/cancel. Positive owner observes durable signed
+snapshot separately before first reservation.
+
+Controlled Tokio time polls real pipe adapter before/at deadline. Tests witness
+actual partial request bytes with measured backpressure, keep same deadline
+through write/read/EOF, reject ready-response tie, missing LF/EOF and partial
+frames. Invalid first frame remains terminal while host pipe stays open.
+Actual input/SDK EVENT byte limits and text encodings have direct regressions.
+
+Owned child tests SIGKILL after claim, reply, signed save, reservation and matching
+ACK before outcome save. Fresh-process recovery preserves consumed or attempted
+unknown evidence and refuses repeats. Two actual executors gate immediately
+before real lock, release together, hold winner at request and require exactly
+one prompt plus nonblocking loser. Both release orders and controlled expiry
+while waiting covered. Ignored child helper runs only through owning tests.
+
+Default-native `deferred_process` checks broken request pipe and broken/blocked
+terminal output after real EVENT/ACK, bounded exits, saved outcomes, refused
+restarts and owned listener closure. Existing G3 barrier loops now include final
+peer; actual failed shutdown-result tests add final-peer cases with/without stop.
+No product fault flags, new signing or host signer launch.
+
+Mutation evidence must distinguish exact row failures, forbidden request/contact,
+combined decision bypasses and hook sensitivity. Simple event-comparator deletion
+still encounters independent grant refusal; combined binding bypass tests actual
+forbidden contact. Separate signed-save/order and post-sync permission/window
+bypasses require runtime kills. Independent adjudication remains mandatory; local
+nonzero result alone grants no equivalence waiver or completion verdict.
+
+
+## Deadline completion and matrix follow-up
+
+Signer deadline checked again when work returns. Controlled tests poll real
+pipe/parser at deadline-minus-one, advance paused monotonic clock inside same
+verified work poll, require timeout at deadline/after. Before-deadline control
+succeeds. Owner recovery stays consumed/failed, event null, attempts empty,
+repeat refused. No wall-time tolerance substitutes for these observations.
+
+Claim and signed-save fault matrices now inspect complete fresh-process stdout
+through EOF and exact diagnostics. Continuous accept guard spans owner refusal,
+restoration and recovery. Queued accepts checked; listener closes and refuses.
+Pre-rename claim faults retain scheduled eligibility: fresh wrong-ID grant refuses
+without claim; explicit cancel succeeds. Consumed snapshots refuse run/cancel
+without byte changes. Positive phase-order case retained.
+
+Controlled stop covers partially blocked real request write, ready valid reply,
+deadline/stop tie and stop becoming ready inside reply poll before publication.
+Real CLI partial-request timeout uses trusted test-host exec with 4096-byte pipe,
+legal unsigned draft, actual partial bytes, no appended terminal row, failed
+consumed recovery and no repeat/contact. Test host launches CLI only.
+
+Cleanup-owner fault cancels actual owned network task after operation retirement
+and shutdown request, before join. Actual cancelled JoinError observed. Bounded
+socket retirement and first/final peer refusal asserted. This is injected task
+cancellation, not naturally reproduced transport close error or shutdown timeout.
+Existing successful-result rewrite tests retain separate result-consumer scope.
+
+Default native tests retain concurrency. Binary-unit and `deferred_process`
+executables each include same test FD owner. All child starts and last-listener
+retirement checks within each executable share its lock. Read leases permit
+concurrent process starts; exclusive lease covers only last-listener drop and
+immediate refusal check. This excludes fork/exec inheritance window identified by separate
+diagnosis. Retained duplicate-listener positive still connects, then refuses after
+last duplicate drops. No close retry, settling delay or weaker assertion.
+
+Final-peer-only window/permission mutants bypass index2 checks only; earlier
+indices retain protection. Require explicit index2 refused contact. Signed-save
+mutant from first handoff demonstrates missing separate signed-save phase.
+Reservation commit still includes signed event; that mutant does not establish
+contact before any durable signed event. Earlier evidence remains preserved.
+
+
+Integration FD regression runs actual CLI help start and actual integration
+listener retirement under scoped probes. Probes require owner reached while
+correct lease held. Red stages distinguish bypassed start from bypassed
+retirement; final concurrent and serial target retain every existing case.
+Shared retained-listener control still detects deliberately open duplicate.
+Separate deterministic inherited-FD probe retained unchanged outside repo.
+No sleep, retry, whole-test serialization or production option added.
+
+```sh
+cargo test --locked --offline --test deferred_process
+cargo test --locked --offline --test deferred_process -- --test-threads=1
+```
+
+## Successful terminal-save transitions
+
+`terminal_save_transitions_all_indices` defines independent persisted outcomes
+from frozen contract and G3 rules. Twelve rows, indices0/1/2 crossed with unchanged,
+stop, expiry and job-permission revoke. First change occurs inside successful
+`PeerCommit(index, true, DirectorySync)`, after rename and before actual directory
+sync. No earlier change or injected commit error. Accepted prefix/active ACK stays
+saved; suffix unstarted. Stop returns interrupted, expiry expired, private-policy
+revoke invalid-policy. Unchanged control completes all three accepted.
+
+Initial red reached final peer, saved all accepted ACKs, incorrectly returned
+success after permission revoke. Owner now revalidates private state after
+successful outcome save/cleanup, including final peer. Cleanup/storage refusal
+keeps precedence. Fresh show exact; fresh run/cancel already-attempted, bytes
+unchanged. Suffix and recovery use continuous accept guards; queued accepts and
+listener refusal checked. Checkpoint fault is controlled injection, not power-loss
+or naturally observed fsync error.
+
+```sh
+cargo test --locked --offline --bin applecider-cli terminal_save_transitions_all_indices -- --test-threads=1 --nocapture
+```
+
+Remaining owner hook paths now explicitly retire their listeners. Reply/save
+negative matrix keeps lifecycle guard through refusal, permission restoration,
+fresh show/run/cancel; positive delivery permits only existing authorized phase,
+then guarded recovery. Five actual SIGKILL phases retain signal9 and exact
+recovery expectations; trailing stdout/stderr drained through bounded EOF before
+fresh checks. Initial-executor race verifies complete remaining stdout, guarded
+fresh recovery and listener retirement. Phase-order positive, direct backward
+clock and parser-only helper also retire explicitly.
+
+Test pipe reads/EOF drains have local two-second bounds; fresh child output has
+existing three-second bound. Partial-request integration EOF drain also bounded.
+These limits do not preempt synchronous filesystem calls or replace external
+supervision. Parent owns external watchdog and abnormal child/process-group
+cleanup for owner executables. No new supervisor or production timeout flag.
+Retained executable paths/hashes, exact selections/counts/environment and separate
+watchdog handoff live with local evidence; normal `dev/check-g4` remains an
+in-process/local verification path, not proof of external abnormal retirement.
+
+Controlled-time tests drive real descriptor readiness with bounded pending polls
+at one fixed Instant. Kernel data/EOF does not guarantee Tokio's readiness cache
+already observed it on first poll. Driver asserts clock unchanged while pending;
+no timer-boundary tolerance or protocol retry. Verified finish hook still crosses
+exact deadline inside one successful work poll. Initial default-concurrent
+readiness failures retained separately; production deadline guard unchanged.

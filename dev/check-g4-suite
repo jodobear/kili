@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Freeze the default CLI before test compilation; run sealed G4 serially."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+SEAL = "f6a64eb75d9a670bd954c7f19e9ab60eedb47d6843703159a7dc4f64ef11d93f"
+COUNT = 47
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def cargo(*args):
+    result = subprocess.run(["cargo", *args], text=True, stdout=subprocess.PIPE)
+    print(result.stdout, end="", flush=True)
+    if result.returncode:
+        raise SystemExit(result.returncode)
+    return result.stdout
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--native", action="store_true", help="also run full native coverage")
+    args = parser.parse_args()
+    os.chdir(Path(__file__).resolve().parent.parent)
+    parent = Path.home()/".cache/tmp"
+    parent.mkdir(parents=True, exist_ok=True)
+    os.environ.update(TMPDIR=str(parent), TMP=str(parent), TEMP=str(parent),
+                      CARGO_NET_OFFLINE="true", CARGO_BUILD_JOBS="2", RUSTUP_TOOLCHAIN="1.100.1")
+    if digest(Path("acceptance/g4.rs")) != SEAL:
+        raise SystemExit("Frozen G4 source seal mismatch")
+    with tempfile.TemporaryDirectory(prefix="g4-suite.", dir=parent) as work:
+        work = Path(work)
+        target = work/"target"
+        os.environ["CARGO_TARGET_DIR"] = str(target)
+        output = cargo("build", "--locked", "--offline", "--bin", "applecider-cli",
+                       "--target-dir", str(target), "--message-format=json")
+        records = [json.loads(line) for line in output.splitlines() if line.strip()]
+        artifacts = [r for r in records if r.get("reason") == "compiler-artifact"
+                     and r.get("target", {}).get("name") == "applecider-cli"
+                     and r["target"].get("kind") == ["bin"]
+                     and r.get("profile", {}).get("test") is False]
+        if len(artifacts) != 1 or artifacts[0].get("fresh") is not False:
+            raise SystemExit("Expected one fresh default CLI artifact")
+        executable = artifacts[0].get("executable")
+        binary = Path(executable) if isinstance(executable, str) else Path()
+        if (not binary.is_absolute() or not binary.resolve().is_relative_to(target.resolve())
+                or not binary.is_file() or not os.access(binary, os.X_OK)):
+            raise SystemExit("Default CLI artifact missing or outside private target")
+        expected = digest(binary)
+        image = work/"cli"
+        image.mkdir(mode=0o700)
+        frozen = image/"applecider-cli"
+        shutil.copyfile(binary, frozen)
+        frozen.chmod(0o700)
+        os.environ["CLI_UNDER_TEST"] = str(frozen)
+        jobs = work/"jobs"
+        jobs.mkdir(mode=0o700)
+        os.environ["SCHEDULE_TEST_ROOT"] = str(jobs)
+
+        def check_copy():
+            if digest(frozen) != expected:
+                raise SystemExit("Default CLI copy changed during test compilation")
+
+        check_copy()
+        print(json.dumps({"type": "g4-cli-image", "source": str(binary),
+                          "path": str(frozen), "sha256": expected}), flush=True)
+        if args.native:
+            native = cargo("test", "--locked", "--offline", "--all-targets", "--", "--test-threads=1")
+            check_copy()
+            passes = re.findall(r"^test result: ok\. ([1-9][0-9]*) passed;", native, re.MULTILINE)
+            if not passes:
+                raise SystemExit("Empty native test success")
+            print("Native tests passed: " + str(sum(map(int, passes))), flush=True)
+        test_args = ("test", "--locked", "--offline", "--features", "g4-acceptance",
+                     "--test", "g4", "--")
+        listing = cargo(*test_args, "--list")
+        check_copy()
+        names = re.findall(r"^(.+): test$", listing, re.MULTILINE)
+        if len(names) != COUNT or len(set(names)) != COUNT:
+            raise SystemExit("Empty or partial frozen G4 selection")
+        output = cargo(*test_args, "--test-threads=1")
+        check_copy()
+        passed = re.findall(r"^test (.+) \.\.\. ok$", output, re.MULTILINE)
+        summary = re.findall(
+            r"^test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored; "
+            r"(\d+) measured; (\d+) filtered out;", output, re.MULTILINE)
+        if (sorted(passed) != sorted(names)
+                or summary != [(str(COUNT), "0", "0", "0", "0")]):
+            raise SystemExit("Incomplete frozen G4 success")
+        jobs.rmdir()
+
+
+if __name__ == "__main__":
+    main()

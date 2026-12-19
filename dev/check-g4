@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Full native coverage plus one frozen G4 run, with one protected default CLI.
+set -euo pipefail
+exec python3 "$(dirname "$0")/check-g4-suite" --native

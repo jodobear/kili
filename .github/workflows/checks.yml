@@ -22,6 +22,13 @@ jobs:
           mkdir -p "$HOME/.cache/tmp"
           TMPDIR="$HOME/.cache/tmp" TMP="$HOME/.cache/tmp" TEMP="$HOME/.cache/tmp" \
             python3 -B dev/test-check-publish.py
+      - name: Check SDK and G4 gate controls
+        run: |
+          mkdir -p "$HOME/.cache/tmp"
+          TMPDIR="$HOME/.cache/tmp" TMP="$HOME/.cache/tmp" TEMP="$HOME/.cache/tmp" \
+            python3 -B dev/test-check-sdk.py
+          TMPDIR="$HOME/.cache/tmp" TMP="$HOME/.cache/tmp" TEMP="$HOME/.cache/tmp" \
+            python3 -O -B dev/test-check-sdk.py
       - name: Install pinned Rust
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
       - run: cargo fetch --locked
@@ -29,3 +36,5 @@ jobs:
       - run: cargo clippy --locked --offline --all-targets -- -D warnings
       - run: cargo test --locked --offline --all-targets
       - run: cargo build --locked --offline
+      - name: Check frozen G4 against default CLI
+        run: dev/check-g4-suite

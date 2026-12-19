@@ -1,4 +1,5 @@
 use super::*;
+use crate::process_test::GuardedSpawn;
 use futures::{FutureExt, SinkExt, StreamExt};
 use std::{
     cell::Cell,
@@ -48,6 +49,7 @@ impl Trial {
                 event: event.clone(),
                 attempt: None,
                 attempts: None,
+                deferred: None,
             },
         )
         .unwrap();
@@ -59,6 +61,8 @@ impl Trial {
             relays,
             allow_id: Some(event.id),
             timeout: 300,
+            deferred: false,
+            signer: None,
         };
         Self { path, opts, peers }
     }
@@ -113,12 +117,12 @@ impl Trial {
         })
         .await
         .unwrap();
-        for p in &self.peers[contacts..] {
+        for (at, p) in self.peers.iter().enumerate().skip(contacts) {
             assert!(
                 tokio::time::timeout(Duration::from_millis(10), p.accept())
                     .await
                     .is_err(),
-                "refused peer contacted"
+                "refused peer at index {at} contacted"
             );
         }
         result
@@ -164,7 +168,7 @@ fn partial(index: usize, reserved: bool, terminal: bool) -> Vec<&'static str> {
 }
 #[tokio::test]
 async fn clock_boundaries_and_failures_at_both_indices_before_and_after_reservation() {
-    for index in 0..2 {
+    for index in 0..3 {
         for durable in [false, true] {
             for (time, error) in [
                 (59, Some("not-due")),
@@ -212,7 +216,7 @@ async fn clock_boundaries_and_failures_at_both_indices_before_and_after_reservat
 }
 #[tokio::test]
 async fn permissions_content_identity_and_grant_rechecked_at_both_indices() {
-    for index in 0..2 {
+    for index in 0..3 {
         for durable in [false, true] {
             for fault in ["parent", "job", "state", "content", "grant", "identity"] {
                 let t = Trial::new().await;
@@ -284,7 +288,7 @@ async fn permissions_content_identity_and_grant_rechecked_at_both_indices() {
 }
 #[tokio::test]
 async fn commit_faults_keep_complete_snapshots_and_stop_dispatch() {
-    for index in 0..2 {
+    for index in 0..3 {
         for terminal in [false, true] {
             for fault in [
                 CommitStage::Write,
@@ -343,7 +347,7 @@ async fn save_barrier_retains_owner_and_next_peer_untouched() {
 }
 #[tokio::test]
 async fn stop_transitions_and_cleanup_precedence_at_both_indices() {
-    for index in 0..2 {
+    for index in 0..3 {
         for stage in [
             Stage::PeerSelected(index),
             Stage::PeerDurable(index),
@@ -390,7 +394,7 @@ async fn stop_transitions_and_cleanup_precedence_at_both_indices() {
 }
 #[tokio::test]
 async fn active_window_change_drains_ack_then_stops_suffix() {
-    for index in 0..2 {
+    for index in 0..3 {
         let t = Trial::new().await;
         let mut execution = t.execution();
         let clock = Rc::new(Cell::new(60));
@@ -447,7 +451,7 @@ fn otherwise_valid_state_plus_whitespace_exercises_size_ceiling() {
 }
 #[tokio::test]
 async fn active_permission_change_and_ack_stop_race_stop_suffix() {
-    for index in 0..2 {
+    for index in 0..3 {
         for mode in ["parent", "job", "state", "stop"] {
             let t = Trial::new().await;
             let mut execution = t.execution();
@@ -551,6 +555,8 @@ fn crash_child() {
         relays: job.relays,
         allow_id: Some(job.event.id),
         timeout: 300,
+        deferred: false,
+        signer: None,
     };
     let target = if mode == "durable" {
         Stage::PeerDurable(index)
@@ -580,7 +586,7 @@ fn crash_child() {
 async fn killed_after_reservation_and_observed_ack_at_both_indices_never_restarts() {
     use std::process::Stdio;
     use tokio::io::{AsyncBufReadExt, BufReader};
-    for index in 0..2 {
+    for index in 0..3 {
         for mode in ["durable", "observed"] {
             let t = Trial::new().await;
             let command = |mode: &str| {
@@ -600,7 +606,7 @@ async fn killed_after_reservation_and_observed_ack_at_both_indices_never_restart
                 .kill_on_drop(true);
                 cmd
             };
-            let mut child = command(mode).spawn().unwrap();
+            let mut child = command(mode).guarded_spawn().unwrap();
             let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
             let barrier = async {
                 loop {
@@ -623,10 +629,11 @@ async fn killed_after_reservation_and_observed_ack_at_both_indices_never_restart
                 .await
                 .unwrap()
                 .unwrap();
-            let shown = tokio::time::timeout(Duration::from_secs(3), command("show").output())
-                .await
-                .unwrap()
-                .unwrap();
+            let shown =
+                tokio::time::timeout(Duration::from_secs(3), command("show").guarded_output())
+                    .await
+                    .unwrap()
+                    .unwrap();
             assert!(shown.status.success());
             let row: Value = String::from_utf8(shown.stdout)
                 .unwrap()
@@ -637,10 +644,11 @@ async fn killed_after_reservation_and_observed_ack_at_both_indices_never_restart
             t.snapshot(&partial(index, true, false));
             let before = fs::read(t.opts.job.join("state.json")).unwrap();
             for action in ["run", "cancel"] {
-                let out = tokio::time::timeout(Duration::from_secs(3), command(action).output())
-                    .await
-                    .unwrap()
-                    .unwrap();
+                let out =
+                    tokio::time::timeout(Duration::from_secs(3), command(action).guarded_output())
+                        .await
+                        .unwrap()
+                        .unwrap();
                 assert_eq!(out.status.code(), Some(1));
                 assert!(
                     String::from_utf8(out.stdout)
@@ -657,7 +665,7 @@ async fn killed_after_reservation_and_observed_ack_at_both_indices_never_restart
 }
 #[tokio::test]
 async fn malformed_and_wrong_ack_then_silence_continues_to_next_peer() {
-    for index in 0..2 {
+    for index in 0..3 {
         let t = Trial::new().await;
         let mut execution = t.execution();
         let server = async {
@@ -700,7 +708,7 @@ async fn malformed_and_wrong_ack_then_silence_continues_to_next_peer() {
 }
 #[tokio::test]
 async fn cleanup_failure_without_stop_keeps_saved_ack_and_stops_suffix() {
-    for index in 0..2 {
+    for index in 0..3 {
         let t = Trial::new().await;
         let mut execution = t.execution();
         execution.checkpoint = Some(Box::new(move |stage| {
@@ -739,7 +747,7 @@ fn parser_preserves_implicit_port_rejection_with_multi() {
 }
 #[tokio::test]
 async fn parent_identity_replacement_fails_before_and_after_reservation() {
-    for index in 0..2 {
+    for index in 0..3 {
         for durable in [false, true] {
             let t = Trial::new().await;
             let mut execution = t.execution();
@@ -776,7 +784,7 @@ async fn parent_identity_replacement_fails_before_and_after_reservation() {
 }
 #[tokio::test]
 async fn terminal_commit_failure_beats_latched_stop_at_both_indices() {
-    for index in 0..2 {
+    for index in 0..3 {
         for fault in [
             CommitStage::Write,
             CommitStage::FileSync,
@@ -879,4 +887,255 @@ async fn actual_shutdown_failure_first_with_stop() {
 #[tokio::test]
 async fn actual_shutdown_failure_second_with_stop() {
     actual_shutdown_failure(1, true).await;
+}
+
+#[tokio::test]
+async fn actual_shutdown_failure_final() {
+    actual_shutdown_failure(2, false).await;
+}
+#[tokio::test]
+async fn actual_shutdown_failure_final_with_stop() {
+    actual_shutdown_failure(2, true).await;
+}
+
+#[tokio::test]
+async fn cleanup_owner_cancelled_network_retires_and_refuses_final_success() {
+    use futures::{SinkExt, StreamExt};
+    for index in [0, 2] {
+        let t = Trial::new().await;
+        let mut execution = t.execution();
+        execution.cleanup_failure_at = Some(index);
+        let failed_join = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        execution.cleanup_failed_join = Some(failed_join.clone());
+        let peer_work = async {
+            for peer in &t.peers[..index] {
+                acknowledge(peer, || {}).await;
+            }
+            let (stream, _) = t.peers[index].accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let event = socket.next().await.unwrap().unwrap();
+            let wire: Value = serde_json::from_str(event.to_text().unwrap()).unwrap();
+            assert_eq!(wire[0], "EVENT");
+            socket
+                .send(tokio_tungstenite::tungstenite::Message::Text(
+                    json!(["OK", wire[1]["id"], true, "exact\\text\u{7f}\u{85}"])
+                        .to_string()
+                        .into(),
+                ))
+                .await
+                .unwrap();
+            // Cancellation drops the actual network driver. Observe terminal
+            // socket state rather than demand a graceful close frame.
+            let terminal = tokio::time::timeout(Duration::from_secs(2), socket.next())
+                .await
+                .unwrap();
+            assert!(
+                terminal.is_none()
+                    || terminal
+                        .as_ref()
+                        .is_some_and(|m| m.is_err() || m.as_ref().unwrap().is_close())
+            );
+        };
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(4), async {
+            tokio::join!(dispatch_with(&t.opts, &mut execution), peer_work)
+        })
+        .await
+        .unwrap();
+        assert!(
+            failed_join.load(std::sync::atomic::Ordering::SeqCst),
+            "real cancelled JoinError observed after retirement"
+        );
+        assert_eq!(result.err(), Some("storage-failed"));
+        t.snapshot(&partial(index, true, true));
+        for peer in &t.peers[index + 1..] {
+            assert!(
+                tokio::time::timeout(Duration::from_millis(10), peer.accept())
+                    .await
+                    .is_err()
+            );
+        }
+        let bytes = fs::read(t.opts.job.join("state.json")).unwrap();
+        assert_eq!(dispatch(&t.opts).await.err(), Some("already-attempted"));
+        assert_eq!(fs::read(t.opts.job.join("state.json")).unwrap(), bytes);
+        let addresses = t
+            .peers
+            .iter()
+            .map(|p| p.local_addr().unwrap())
+            .collect::<Vec<_>>();
+        crate::process_test::retire(|| {
+            drop(t);
+            for addr in addresses {
+                assert!(
+                    std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err()
+                );
+            }
+        });
+    }
+}
+
+async fn terminal_fresh(t: &Trial, mode: &str, expected_exit: i32) -> Value {
+    let mut cmd = tokio::process::Command::new(std::env::current_exe().unwrap());
+    cmd.args([
+        "--ignored",
+        "--exact",
+        "schedule::multi_tests::crash_child",
+        "--nocapture",
+    ])
+    .env("G3_TEST_JOB", &t.opts.job)
+    .env("G3_TEST_MODE", mode)
+    .stdin(std::process::Stdio::null())
+    .kill_on_drop(true);
+    let out = tokio::time::timeout(Duration::from_secs(3), cmd.guarded_output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(expected_exit));
+    assert!(out.stdout.ends_with(b"\n"));
+    let text = String::from_utf8(out.stdout).unwrap();
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        if line.starts_with('{') {
+            rows.push(serde_json::from_str::<Value>(line).unwrap());
+        } else {
+            assert!(
+                line.is_empty() || line == "running 1 test",
+                "unexpected child stdout: {line}"
+            );
+        }
+    }
+    assert_eq!(rows.len(), 1, "complete recovery stdout: {text}");
+    let row = rows.pop().unwrap();
+    assert_eq!(
+        out.stderr,
+        if mode == "show" {
+            Vec::new()
+        } else {
+            b"applecider-cli: schedule already-attempted\n".to_vec()
+        }
+    );
+    row
+}
+async fn terminal_no_contact<T>(
+    peers: &[std::sync::Arc<TcpListener>],
+    work: impl std::future::Future<Output = T>,
+) -> T {
+    tokio::time::timeout(Duration::from_secs(5),async {tokio::select!{biased;
+        _=async { futures::future::select_all(peers.iter().map(|p|Box::pin(p.accept()))).await } , if !peers.is_empty() => panic!("forbidden terminal-save suffix/recovery contact"),
+        value=work=>value,
+    }}).await.unwrap()
+}
+async fn terminal_save_case(index: usize, mode: &'static str) {
+    let t = Trial::new().await;
+    let mut execution = t.execution();
+    let clock = Rc::new(Cell::new(60));
+    let read_clock = clock.clone();
+    execution.clock = Some(Box::new(move || Ok(read_clock.get())));
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut tx = Some(tx);
+    let stop = async move {
+        let _ = rx.await;
+    }
+    .boxed()
+    .shared();
+    execution.stop = Some(stop.clone());
+    let reached = Rc::new(Cell::new(0));
+    let seen = reached.clone();
+    let path = t.opts.job.clone();
+    execution.checkpoint = Some(Box::new(move |stage| {
+        if stage == Stage::PeerCommit(index, true, CommitStage::DirectorySync) {
+            assert_eq!(clock.get(), 60);
+            assert!(!crate::publish::stopped(&stop));
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            seen.set(seen.get() + 1);
+            match mode {
+                "stop" => {
+                    tx.take().unwrap().send(()).unwrap();
+                    assert!(crate::publish::stopped(&stop));
+                }
+                "expiry" => clock.set(120),
+                "permission" => {
+                    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap()
+                }
+                "unchanged" => (),
+                _ => unreachable!(),
+            }
+        }
+        Ok(())
+    }));
+    let contacts = if mode == "unchanged" { 3 } else { index + 1 };
+    let result = terminal_no_contact(&t.peers[contacts..], async {
+        t.run(&mut execution, contacts).await
+    })
+    .await;
+    assert_eq!(reached.get(), 1);
+    fs::set_permissions(&t.opts.job, fs::Permissions::from_mode(0o700)).unwrap();
+    let outcomes = if mode == "unchanged" {
+        vec!["accepted"; 3]
+    } else {
+        partial(index, true, true)
+    };
+    t.snapshot(&outcomes);
+    let fixture: Value = serde_json::from_str(include_str!("../dev/publish.pinned.json")).unwrap();
+    let expected = json!({"type":"schedule","action":"show","state":"attempted","id":fixture["fixtures"][0]["id"],"due":60,"expires":120,"relays":t.opts.relays,"event":fixture["fixtures"][0],"attempts":t.opts.relays.iter().zip(&outcomes).map(|(relay,outcome)|json!({"relay":relay,"outcome":outcome,"message":if *outcome=="accepted"{json!("exact\\text\u{7f}\u{85}")}else{Value::Null}})).collect::<Vec<_>>(),"error":null});
+    let bytes = fs::read(t.opts.job.join("state.json")).unwrap();
+    terminal_no_contact(&t.peers, async {
+        assert_eq!(terminal_fresh(&t, "show", 0).await, expected);
+        for action in ["run", "cancel"] {
+            assert_eq!(
+                terminal_fresh(&t, action, 1).await,
+                json!({"type":"schedule","action":action,"error":"already-attempted"})
+            );
+            assert_eq!(fs::read(t.opts.job.join("state.json")).unwrap(), bytes);
+        }
+    })
+    .await;
+    for peer in &t.peers {
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), peer.accept())
+                .await
+                .is_err()
+        );
+    }
+    let addresses = t
+        .peers
+        .iter()
+        .map(|p| p.local_addr().unwrap())
+        .collect::<Vec<_>>();
+    crate::process_test::retire(|| {
+        drop(t);
+        for address in addresses {
+            assert!(
+                std::net::TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_err()
+            );
+        }
+    });
+    eprintln!(
+        "terminal-save index={index} mode={mode} outcomes={outcomes:?} observed_error={:?}",
+        result.as_ref().err()
+    );
+    if mode == "unchanged" {
+        assert!(result.is_ok());
+    } else {
+        assert_eq!(
+            result.err(),
+            Some(match mode {
+                "stop" => "interrupted",
+                "expiry" => "expired",
+                "permission" => "invalid-policy",
+                _ => unreachable!(),
+            }),
+            "terminal-save index={index} mode={mode}"
+        );
+    }
+}
+#[tokio::test]
+async fn terminal_save_transitions_all_indices() {
+    for index in 0..3 {
+        for mode in ["unchanged", "stop", "expiry", "permission"] {
+            terminal_save_case(index, mode).await;
+        }
+    }
 }
