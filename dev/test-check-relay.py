@@ -115,6 +115,43 @@ def setup_probe(test, owner, invoke, fail):
 
 
 class Controls(unittest.TestCase):
+    def test_interrupted_started_thread_with_ident(self):
+        from unittest.mock import Mock
+        thread = Mock(ident=17)
+        thread.start.side_effect = KeyboardInterrupt
+        started = []
+        with patch.object(j.subprocess, 'Popen', side_effect=AssertionError('child forbidden')), \
+             patch.object(j.os, 'killpg', side_effect=AssertionError('signal forbidden')), \
+             patch.object(j.socket, 'socket', side_effect=AssertionError('socket forbidden')), \
+             patch.object(j.threading.Thread, 'start', side_effect=AssertionError('native thread forbidden')):
+            with self.assertRaises(KeyboardInterrupt):
+                j.start_child_thread(thread, started)
+        self.assertEqual(started, [thread])
+
+    def test_cleanup_continues_after_independent_errors(self):
+        from unittest.mock import Mock
+        proc = Mock()
+        proc.stdin = Mock(closed=False)
+        proc.stdout = Mock(closed=False)
+        proc.stderr = Mock(closed=False)
+        proc.stdin.close.side_effect = OSError('close failed')
+        thread = Mock()
+        thread.join.side_effect = RuntimeError('join failed')
+        errors = []
+        with patch.object(j, 'kill_reap', side_effect=RuntimeError('retire failed')), \
+             patch.object(j.subprocess, 'Popen', side_effect=AssertionError('child forbidden')), \
+             patch.object(j.os, 'killpg', side_effect=AssertionError('signal forbidden')), \
+             patch.object(j.socket, 'socket', side_effect=AssertionError('socket forbidden')), \
+             patch.object(j.threading.Thread, 'start', side_effect=AssertionError('native thread forbidden')):
+            j.cleanup_child(proc, [thread], errors)
+        thread.join.assert_called_once_with(timeout=2)
+        proc.stdin.close.assert_called_once()
+        proc.stdout.close.assert_called_once()
+        proc.stderr.close.assert_called_once()
+        self.assertEqual(len(errors), 3)
+        for prefix, message in [('retire:', 'retire failed'), ('join:', 'join failed'), ('stdin close:', 'close failed')]:
+            self.assertTrue(any(error.startswith(prefix) and message in error for error in errors))
+
     def test_relay_partial_thread_start(self):
         for fail in (1, 2):
             with self.subTest(fail=fail):
