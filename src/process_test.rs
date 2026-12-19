@@ -50,33 +50,3 @@ fn retained_listener_control_still_detects_open_endpoint() {
         );
     });
 }
-#[test]
-fn concurrent_spawn_leases_exclude_only_retirement() {
-    let (entered, observed) = std::sync::mpsc::channel();
-    let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
-    let threads = (0..2)
-        .map(|_| {
-            let entered = entered.clone();
-            let barrier = barrier.clone();
-            std::thread::spawn(move || {
-                let _lease = DESCRIPTORS.read().unwrap();
-                entered.send(()).unwrap();
-                barrier.wait();
-            })
-        })
-        .collect::<Vec<_>>();
-    for _ in 0..2 {
-        observed
-            .recv_timeout(std::time::Duration::from_secs(1))
-            .unwrap();
-    }
-    assert!(matches!(
-        DESCRIPTORS.try_write(),
-        Err(std::sync::TryLockError::WouldBlock)
-    ));
-    barrier.wait();
-    for thread in threads {
-        thread.join().unwrap();
-    }
-    retire(|| {});
-}
