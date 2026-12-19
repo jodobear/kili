@@ -233,7 +233,7 @@ class Acceptance(unittest.TestCase):
                 elif change == 'malformed':
                     policy.write_text('{}')
                 elif change == 'deep':
-                    policy.write_text('[' * 1500 + '0' + ']' * 1500)
+                    policy.write_text('[' * 10001 + '0' + ']' * 10001)
                 elif change == 'duplicate':
                     policy.write_text(json.dumps(data)[:-1] + ',"allow":true}')
                 else:
