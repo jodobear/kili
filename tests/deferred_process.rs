@@ -200,7 +200,7 @@ async fn failed_final_pipe_after_send_preserves_signed_event_and_accepted_outcom
     let mut child = command(&job.args()).guarded_spawn().unwrap();
     let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap());
     let mut line = String::new();
-    tokio::select! {_ = peer.accept()=>panic!("early contact"),n=stdout.read_line(&mut line)=>{assert!(n.unwrap()>0);}}
+    tokio::select! {_ = peer.accept()=>panic!("early contact"),n=bounded_read(stdout.read_line(&mut line))=>{assert!(n.unwrap()>0);}}
     let request: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(request["type"], "sign-request");
     assert_eq!(request["id"], event()["id"]);
@@ -243,7 +243,7 @@ async fn blocked_final_pipe_after_send_exits_and_preserves_outcome() {
     let reader = tokio::net::unix::pipe::Receiver::from_owned_fd(read.into()).unwrap();
     let mut reader = tokio::io::BufReader::new(reader);
     let mut request = String::new();
-    reader.read_line(&mut request).await.unwrap();
+    bounded_read(reader.read_line(&mut request)).await.unwrap();
     assert_eq!(
         serde_json::from_str::<Value>(&request).unwrap()["type"],
         "sign-request"
@@ -269,7 +269,10 @@ async fn blocked_final_pipe_after_send_exits_and_preserves_outcome() {
     assert_eq!(out.status.code(), Some(1));
     drop(padding);
     let mut bytes = Vec::new();
-    reader.read_to_end(&mut bytes).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), reader.read_to_end(&mut bytes))
+        .await
+        .expect("owned output EOF deadline")
+        .unwrap();
     assert_eq!(
         bytes,
         vec![b'p'; filled],
@@ -339,13 +342,16 @@ async fn partial_request_timeout_closes_stdout_without_terminal_append() {
     let mut stdout = child.stdout.take().unwrap();
     let input = child.stdin.take().unwrap();
     let mut first = [0; 1];
-    tokio::select! {_ = peer.accept()=>panic!("contact during partial request"),n=stdout.read_exact(&mut first)=>{n.unwrap();}}
+    tokio::select! {_ = peer.accept()=>panic!("contact during partial request"),n=bounded_read(stdout.read_exact(&mut first))=>{n.unwrap();}}
     let out = tokio::select! {_ = peer.accept()=>panic!("contact during blocked request"),out=finish(child)=>out};
     drop(input);
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(out.stderr, b"applecider-cli: schedule signer-timeout\n");
     let mut bytes = first.to_vec();
-    stdout.read_to_end(&mut bytes).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), stdout.read_to_end(&mut bytes))
+        .await
+        .expect("owned output EOF deadline")
+        .unwrap();
     assert!(bytes.len() > 1 && bytes.len() <= 4097);
     assert!(
         !bytes.contains(&b'\n'),
@@ -385,4 +391,12 @@ async fn integration_start_and_listener_retirement_use_shared_owner() {
         retire_observed,
         "integration listener retirement bypassed shared FD owner"
     );
+}
+
+async fn bounded_read<T>(
+    read: impl std::future::Future<Output = std::io::Result<T>>,
+) -> std::io::Result<T> {
+    tokio::time::timeout(Duration::from_secs(2), read)
+        .await
+        .expect("owned output read deadline")
 }
