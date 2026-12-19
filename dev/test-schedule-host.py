@@ -42,7 +42,9 @@ def worker():
             p['allow'] = False
             dump(Path(policy), p)
         if row.get('action') == 'run' and behavior in ('terminal-io', 'terminal-timeout', 'terminal-invalid'):
-            error = {'terminal-io': OSError, 'terminal-timeout': TimeoutError, 'terminal-invalid': ValueError}[behavior]
+            if behavior == 'terminal-invalid':
+                return {'type': 'schedule', 'action': 'run'}
+            error = {'terminal-io': OSError, 'terminal-timeout': TimeoutError}[behavior]
             raise error('injected post-dispatch evidence failure')
         return row
     host.line = observed_line
@@ -211,15 +213,27 @@ class Acceptance(unittest.TestCase):
             self.assertEqual((job / 'state.json').read_bytes(), before)
             self.assertEqual([p.contacts for p in self.peers], counts)
 
+    def test_single_destination_both_modes(self):
+        self.peers = self.peers[:1]
+        for index, mode in enumerate(('signed', 'sign-later'), 1):
+            job, policy, _ = self.create(mode)
+            code, row, marker = self.run_host(job, policy)
+            self.assertEqual(code, 0, row)
+            self.assertEqual(marker.exists(), mode == 'sign-later')
+            self.assertEqual(self.peers[0].contacts, index)
+            self.assertEqual(len(self.peers[0].events), index)
+
     def test_default_deny_and_identity_order_windows(self):
         for mode in ('signed', 'sign-later'):
-            for change in ('missing', 'malformed', 'duplicate', 'revoked', 'expired', 'id', 'pubkey', 'draft', 'order'):
+            for change in ('missing', 'malformed', 'deep', 'duplicate', 'revoked', 'expired', 'id', 'pubkey', 'draft', 'order'):
                 job, policy, data = self.create(mode)
                 before = (job / 'state.json').read_bytes()
                 if change == 'missing':
                     policy.unlink()
                 elif change == 'malformed':
                     policy.write_text('{}')
+                elif change == 'deep':
+                    policy.write_text('[' * 1500 + '0' + ']' * 1500)
                 elif change == 'duplicate':
                     policy.write_text(json.dumps(data)[:-1] + ',"allow":true}')
                 else:
@@ -243,9 +257,18 @@ class Acceptance(unittest.TestCase):
     def test_revocation_at_dispatch_and_callback_boundaries(self):
         for mode, behavior in [('signed', 'before-dispatch'), ('sign-later', 'before-dispatch'), ('sign-later', 'before-callback')]:
             job, policy, _ = self.create(mode)
+            before = (job / 'state.json').read_bytes()
             code, row, marker = self.run_host(job, policy, behavior)
             self.assertEqual(code, 1)
             self.assertFalse(marker.exists())
+            if behavior == 'before-dispatch':
+                self.assertEqual(row, {'type': 'host', 'error': 'denied'})
+                self.assertEqual((job / 'state.json').read_bytes(), before)
+            else:
+                self.assertEqual(row, {'type': 'host', 'error': 'inspection-required'})
+                shown = subprocess.run([CLI, 'schedule', 'show', '--job', str(job)], capture_output=True, timeout=3)
+                self.assertEqual(shown.returncode, 0, shown.stderr)
+                self.assertEqual(json.loads(shown.stdout)['state'], 'consumed')
         self.assertEqual([p.contacts for p in self.peers], [0, 0])
 
     def test_reload_revocation_and_expiry_before_reply(self):
@@ -337,6 +360,17 @@ class Acceptance(unittest.TestCase):
         out = subprocess.run([sys.executable, '-O', __file__], capture_output=True, timeout=3)
         self.assertNotEqual(out.returncode, 0)
         self.assertIn(b'refusing optimized execution', out.stderr)
+
+    def test_mixed_result_preserves_accepted_and_unknown(self):
+        self.peers[1].ack = False
+        for index, mode in enumerate(('signed', 'sign-later'), 1):
+            job, policy, _ = self.create(mode)
+            code, row, _ = self.run_host(job, policy)
+            self.assertEqual(code, 1)
+            self.assertEqual([a['outcome'] for a in row['attempts']], ['accepted', 'unknown'])
+            self.assertEqual(row['attempts'][0]['message'], 'host fixture')
+            self.assertIsNone(row['attempts'][1]['message'])
+            self.assertEqual([p.contacts for p in self.peers], [index, index])
 
     def test_silent_signed_attempt_cannot_resend_on_regrant(self):
         for p in self.peers:

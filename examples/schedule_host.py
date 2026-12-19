@@ -37,7 +37,10 @@ def nonfinite(_):
 
 
 def decode(raw):
-    return json.loads(raw, object_pairs_hook=unique, parse_constant=nonfinite)
+    try:
+        return json.loads(raw, object_pairs_hook=unique, parse_constant=nonfinite)
+    except RecursionError as error:
+        raise Denied('excessive JSON nesting') from error
 
 
 def policy(path):
@@ -126,6 +129,43 @@ async def line(child, limit=LIMIT):
     return decode(raw)
 
 
+def terminal_valid(row, code, p):
+    if not isinstance(row, dict) or row.get('type') != 'schedule' or row.get('action') != 'run':
+        return False
+    if set(row) == {'type', 'action', 'error'}:
+        return code in (1, 2) and isinstance(row['error'], str)
+    common = {'type', 'action', 'state', 'id', 'error'}
+    if row.get('state') != 'attempted' or row.get('id') != p['id'] or row.get('error') is not None:
+        return False
+    if p['mode'] == 'signed' and len(p['relays']) == 1:
+        if set(row) != common | {'relay', 'outcome', 'message'}:
+            return False
+        attempts = [{k: row[k] for k in ('relay', 'outcome', 'message')}]
+    else:
+        expected = common | {'attempts'}
+        if p['mode'] == 'sign-later':
+            expected |= {'mode'}
+            if row.get('mode') != 'sign-later':
+                return False
+        if set(row) != expected or not isinstance(row['attempts'], list):
+            return False
+        attempts = row['attempts']
+    if len(attempts) != len(p['relays']):
+        return False
+    for attempt, relay in zip(attempts, p['relays']):
+        if not isinstance(attempt, dict) or set(attempt) != {'relay', 'outcome', 'message'}:
+            return False
+        outcome, message = attempt['outcome'], attempt['message']
+        if attempt['relay'] != relay or outcome not in ('accepted', 'rejected', 'unknown', 'unsent'):
+            return False
+        if outcome in ('accepted', 'rejected'):
+            if not isinstance(message, str):
+                return False
+        elif message is not None:
+            return False
+    return code == (0 if all(a['outcome'] == 'accepted' for a in attempts) else 1)
+
+
 async def execute(cli, job, authority, signer=None):
     """Return (exit code, terminal row). signer is a trusted async callback.
 
@@ -176,11 +216,12 @@ async def execute(cli, job, authority, signer=None):
                 await child.stdin.drain()
             child.stdin.close()
             terminal = await line(child)
-            if not isinstance(terminal, dict) or terminal.get('type') != 'schedule' or terminal.get('action') != 'run':
-                raise ValueError('invalid terminal evidence')
             if await child.stdout.read(1):
                 raise Denied('extra child output')
-            return await child.wait(), terminal
+            code = await child.wait()
+            if not terminal_valid(terminal, code, p):
+                raise ValueError('invalid terminal evidence')
+            return code, terminal
     except Exception as error:
         if dispatched:
             raise InspectionRequired('dispatch may have occurred; inspect job, never retry') from error
