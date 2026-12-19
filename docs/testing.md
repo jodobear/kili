@@ -510,3 +510,10 @@ cleanup for owner executables. No new supervisor or production timeout flag.
 Retained executable paths/hashes, exact selections/counts/environment and separate
 watchdog handoff live with local evidence; normal `dev/check-g4` remains an
 in-process/local verification path, not proof of external abnormal retirement.
+
+Controlled-time tests drive real descriptor readiness with bounded pending polls
+at one fixed Instant. Kernel data/EOF does not guarantee Tokio's readiness cache
+already observed it on first poll. Driver asserts clock unchanged while pending;
+no timer-boundary tolerance or protocol retry. Verified finish hook still crosses
+exact deadline inside one successful work poll. Initial default-concurrent
+readiness failures retained separately; production deadline guard unchanged.
