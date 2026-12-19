@@ -123,8 +123,12 @@ else:
    if mode == 'g4-summary': n = 46
    print(f'test result: ok. {n} passed; 0 failed; {ignored} ignored; 0 measured; {filtered} filtered out; finished in 0.1s')
  else:
-  n = 0 if mode == label+'-empty' else 1
-  print(f'test result: ok. {n} passed; 0 failed;')
+  n = 0 if mode == label+'-empty' or (label == 'native' and mode == 'native-ignored-only') else 1
+  if label == 'native':
+   ignored = 3 if mode in ['native-ignored','native-ignored-only'] else 0
+   print(f'test result: ok. {n} passed; 0 failed; {ignored} ignored; 0 measured; 0 filtered out; finished in 0.1s')
+  else:
+   print(f'test result: ok. {n} passed; 0 failed;')
 '''
 
 
@@ -178,7 +182,7 @@ class ReplayControls(unittest.TestCase):
                        CLI_UNDER_TEST='/stale/binary', SCHEDULE_TEST_ROOT='/stale/root',
                        CALLER_TARGET=str(caller), CARGO_TARGET_DIR=str(caller),
                        CARGO_NET_OFFLINE='true', RUSTUP_TOOLCHAIN='1.100.1')
-            successes = ['ok','custom-target','custom-config']
+            successes = ['ok','custom-target','custom-config','native-ignored']
             def run(case, command, expected, replay=True, clear_temp=False):
                 calls.write_text('')
                 current = dict(env, CASE=case, REPLAY='1' if replay else '0')
@@ -198,9 +202,9 @@ class ReplayControls(unittest.TestCase):
                 with self.subTest(direct=case):
                     expected = direct if case in successes else direct[:2] if case == 'overwrite-copy' else direct[:1]
                     run(case, [str(ROOT/'dev/check-g4-suite')], expected, replay=False, clear_temp=True)
-            for case in ['ok','native-fail','overwrite-copy']:
+            for case in ['ok','native-fail','overwrite-copy','native-empty','native-ignored','native-ignored-only']:
                 with self.subTest(native=case):
-                    expected = ['build','native','g4-list','g4'] if case == 'ok' else ['build','native']
+                    expected = ['build','native','g4-list','g4'] if case in ['ok','native-ignored'] else ['build','native']
                     run(case, [str(ROOT/'dev/check-g4')], expected, replay=False, clear_temp=True)
             # Dispatch probes must reach the explicit unexpected-command rejection.
             env.update(CASE='ok', REPLAY='0', TMPDIR=str(parent), TMP=str(parent), TEMP=str(parent))
@@ -209,7 +213,7 @@ class ReplayControls(unittest.TestCase):
                                         capture_output=True, timeout=5)
                 self.assertNotEqual(result.returncode, 0, result.stdout+result.stderr)
                 self.assertIn('Unexpected '+{'cargo':'Cargo','git':'Git'}[tool]+' command', result.stderr.decode())
-            print(f'{len(cases)} replay + 6 direct + 3 native scenarios; unexpected Cargo/Git rejected')
+            print(f'{len(cases)} replay + 6 direct + 6 native scenarios; unexpected Cargo/Git rejected')
 
 
 if __name__ == '__main__':
