@@ -213,11 +213,14 @@ cases, fixture control included. Exact event/policy across restart, idempotent
 cancel, EOF gating, decimal/window/destination policy, input/wire bounds, strict
 input, exclusive creation, private parent, invalid job and failed stdout.
 
-`cargo test --locked --offline --test schedule_storage` runs five Linux storage
+`cargo test --locked --offline --test schedule_storage` runs ten Linux storage
 regressions. Staged incomplete create/cancel, directory-inode locking against real
 CLI contenders, corruption, forged/duplicate stored event, symlink/directory/socket/
 FIFO state. Five-second process deadline exposes blocking special-file opens.
 Staged interruption checks commit visibility, not actual power-loss behavior.
+Path regressions cover show/cancel alias suffix rejection with target unchanged,
+create no-replacement including dangling aliases, direct-path success, named-child
+requirements and private direct-parent policy across dot/separator spellings.
 
 SDK replay gates both schedule suites separately. Fifteen mocked Cargo cases
 require seven nonempty successful suites and reject each suite empty/failure.

@@ -57,6 +57,12 @@ ownership policy. No defense claimed against hostile same-UID writers, ancestor
 replacement, malicious storage or power loss. No recursive parent creation,
 ambient queue, deletion or reuse command.
 
+Job paths undergo lexical component cleanup once before storage operations.
+Redundant separators and dot suffixes retain direct-directory behavior; they
+cannot bypass final-job or direct-parent symlink rejection. No filesystem
+canonicalization or symlink resolution. Root, dot-only paths and any `..`
+component remain invalid. Trusted ancestor policy stays unchanged.
+
 Create validates before exclusive directory reservation with mode 0700. Each job
 directory inode owns nonblocking exclusive lock throughout state read/modify/write.
 No lock file exists to unlink or recreate. Contender returns `storage-failed`;
