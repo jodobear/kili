@@ -15,7 +15,7 @@ import threading
 
 TEMP = str(Path.home() / '.cache/tmp')
 OUTPUT_LIMIT = 1024 * 1024
-FIXTURE_HASH = 'b36852edf50c34ddfdf91790034e11c2515e005ed107b0fa84e63db1d5420f5a'
+FIXTURE_HASH = '0fd30e130d2042691961a9f240eec6feab5ab70922eea06b91a2b26921925851'
 EXPECTED_EVENT = {'id': '9ccafd06b3a7a935ef61dcfdde36de009d083536b3bf296aa149676243493014',
  'pubkey': '385c3a6ec0b9d57a4330dbd6284989be5bd00e41c535f9ca39b6ae7c521b81cd',
  'created_at': 1700000000,
@@ -333,7 +333,7 @@ def run_case(case, args, fixture, out):
         for index, script in enumerate(scripts):
             rd = directory / str(index)
             rd.mkdir()
-            scenario = {'version': 1, 'fixtures': [fixture], 'requests': [{
+            scenario = {'mode': 'ordered_reads', 'fixtures': [fixture], 'requests': [{
                 'filters': [{'authors': [AUTHOR], 'kinds': [1], 'limit': 10}], 'actions': script}]}
             dump(rd / 'scenario.json', scenario)
             relay = Relay(args.relay, rd / 'scenario.json', rd)

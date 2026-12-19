@@ -78,8 +78,8 @@ or IPv6 claim. Parent review and integration remain separate.
 `dev/check-relay` checks trusted prebuilt CLI/relay handoff on owned IPv4 loopback
 peers. Uses Python 3 stdlib and explicit CLI/relay binaries. No builds,
 public relays or added packages. Supply trusted binaries and SHA256 digests.
-The supplied scenario must match `../applecider-dev-relay/scenarios/read.json`
-with SHA256 `b36852edf50c34ddfdf91790034e11c2515e005ed107b0fa84e63db1d5420f5a`.
+The `ordered_reads` scenario must match `../applecider-dev-relay/scenarios/read.json`
+with SHA256 `0fd30e130d2042691961a9f240eec6feab5ab70922eea06b91a2b26921925851`.
 Runner checks all hashes before starting either binary. Example after building
 both tools into their respective `target` directories:
 
@@ -160,7 +160,7 @@ python3 -O -B dev/test-check-publish.py
 ```
 
 Seven native publication process tests cover [command contract](publish.md).
-Fixed signed fixture comes from `dev/publish.pinned.json`. Native tests use
+The `publication` scenario uses the signed event from `dev/publish.pinned.json`. Native tests use
 owned loopback peers, verify exact outbound EVENT, distinguish malformed and
 wrong-ID OK from a later correct ACK, preserve accepted/rejected text and
 argument order, require unknown after silence/disconnect/cancellation, prove
@@ -168,10 +168,10 @@ HTTP 403 unsent, reject input before contact and check EOF gating/teardown.
 Linux failing-output/stderr controls keep success/error exits separate.
 Use [SDK replay](#sdk-replay) for downstream execution and mocked runner checks.
 
-Frozen publication runner controls contain twelve groups, including partial
+Publication runner controls cover partial
 stdin delivery, short writes and write/flush/close errors. Existing
 `dev/check-relay` owns supervision; no second supervisor. Controls run in native
-CI without products or sockets. All expectations and fixture bytes stay fixed.
+CI without products or sockets. Keep signed event bytes and expected outcomes fixed.
 
 After building trusted CLI and relay binaries:
 

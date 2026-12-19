@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT))
 import publish_boundaries as boundary
 s = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(s)
-FIXTURE_HASH = '727e332ee38f0c8d7d5e679bb2a304717ef6b6689f1f0bce63a9187f49e3d5b6'
+FIXTURE_HASH = '216bbc69c1b2b60927c2888173a6751aacef872cef715dcccdca03622a96debb'
 EVENT = s.EXPECTED_EVENT  # Literal oracle from pinned read acceptance, not product output.
 REASON = 'blocked: café "no"\n\t\x1b[31m\x7f\u0085 literal \\n 🌰'
 # Literal expected outcomes, independent of relay actions.
@@ -215,7 +215,7 @@ def run_case(case, args, out):
     try:
         for i, actions in enumerate(scripts(case)):
             rd = directory / str(i); rd.mkdir()
-            s.dump(rd / 'scenario.json', dict(version=2, fixtures=[event_for(case)], requests=[],
+            s.dump(rd / 'scenario.json', dict(mode='publication', fixtures=[event_for(case)], requests=[],
                                              publications=[dict(fixture=0, actions=actions)]))
             binary = ROOT / 'http-reject.py' if case == 'handshake-reject' else args.relay
             relay = s.Relay(binary, rd / 'scenario.json', rd)

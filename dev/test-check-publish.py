@@ -87,10 +87,15 @@ class Controls(unittest.TestCase):
         with self.assertRaises(AssertionError): p.s.load_lines(b'[]\n')
         with self.assertRaises(AssertionError): p.s.ready_url(dict(type='ready', seq=1, url='ws://example.com/'))
 
-    def test_v2_inputs_and_anchor(self):
+    def test_publication_inputs_and_anchor(self):
         import hashlib
-        self.assertEqual(hashlib.sha256((ROOT / 'publish.pinned.json').read_bytes()).hexdigest(), p.FIXTURE_HASH)
-        self.assertEqual(json.loads((ROOT / 'publish.pinned.json').read_bytes())['fixtures'], [p.EVENT])
+        data = (ROOT / 'publish.pinned.json').read_bytes()
+        self.assertEqual(hashlib.sha256(data).hexdigest(), p.FIXTURE_HASH)
+        self.assertEqual(data, (ROOT.parent / 'fixtures/publish.pinned.json').read_bytes())
+        scenario = json.loads(data)
+        self.assertEqual(scenario['mode'], 'publication')
+        self.assertNotIn('version', scenario)
+        self.assertEqual(scenario['fixtures'], [p.EVENT])
         raw = p.payload('boundary')
         self.assertEqual(len(raw), 65536)
         self.assertEqual(json.loads(raw), p.EVENT)
