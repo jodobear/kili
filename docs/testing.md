@@ -28,13 +28,28 @@ stdout failure. Configured stdio cases use spawn plus wait_with_output because
 Tokio Command::output replaces stdout/stderr with pipes.
 Child processes use kill-on-drop on failed checks. Finite command ignores stdin.
 
-SDK replay runs committed process and binary test suites. Current pin first,
-prior comparison revision second:
+## SDK replay
+
+`dev/check-sdk` owns replay selection and per-suite gates, including binary tests,
+serial deferred-process tests and protected default-image G4 acceptance. Read
+[runner](../dev/check-sdk) for current selections; use actual command output for
+passing counts. Feature sections below own focused tests and acceptance details.
+
+Commit CLI tests before replay; runner archives HEAD. Run current pin first,
+then reviewed candidate's full SDK SHA. Example candidate below is a local
+integration revision; select the revision under review for each new replay:
 
 ```sh
 dev/check-sdk ../rustic-applesauce b2f71b8a948208599e9f2e0fbb74ab01863a9941
-dev/check-sdk ../rustic-applesauce 59b78f4481d059bbb658b520f5ee93cf2a2bac59
+SDK_CANDIDATE=5ee20e371fcb8834c2beadfbbff8de84ab9db943
+dev/check-sdk ../rustic-applesauce "$SDK_CANDIDATE"
 ```
+
+Prior comparison revision: `59b78f4481d059bbb658b520f5ee93cf2a2bac59`.
+Actual candidate evidence requires successful replay of selected committed
+CLI/SDK pair. Mocked controls and prebuilt relay handoffs cannot establish it.
+Keep private tests/results in trusted checkout; never run unreviewed contributions
+with private sources or credentials.
 
 Runner prints app and SDK SHAs, archives both commits into temporary dirs,
 then changes only the archived SDK dependency and lock entry. Locked offline
@@ -47,14 +62,33 @@ nonzero passing count. Failed or empty suites fail runner.
 Current app pin and either checkout stay untouched. Each replay owns its target.
 Runner uses Rust 1.100.1, two jobs and `$HOME/.cache/tmp`; cached deps required.
 Temporary replay copies removed after completion. Save command output externally
-when evidence must survive. Commit tests before replay, since runner uses HEAD.
+when evidence must survive. Retain exact command, printed CLI/SDK identities,
+environment and complete suite output privately.
+
+Mocked rejection checks run separately, with no SDK build, network or adjacent
+SDK checkout:
+
+```sh
+python3 -B dev/test-check-sdk.py
+python3 -O -B dev/test-check-sdk.py
+```
+
+[Controls](../dev/test-check-sdk.py) print current replay/direct/native scenario
+totals. Strict inert Cargo/Git probes check nonempty successful suites and reject
+each empty/failing suite, incorrect archive resolution, artifact identity/layout,
+command failures and invalid G4 selection/results. Private temp roots, caller
+sentinel preservation, native empty/ignored-only rejection and legitimate
+ignored-helper success remain required. Unexpected Cargo/Git commands reject.
+[CI](../.github/workflows/checks.yml) runs both variants separately from native
+checks and actual default-image G4 acceptance.
 
 No proof, performance, live-network, Windows or IPv6 runtime claim from Linux
 loopback results. Parent review and integration remain separate.
 
 ## CLI and development relay
 
-`dev/check-relay` uses Python 3 stdlib and explicit CLI/relay binaries. No builds,
+`dev/check-relay` checks trusted prebuilt CLI/relay handoff on owned IPv4 loopback
+peers. Uses Python 3 stdlib and explicit CLI/relay binaries. No builds,
 public relays or added packages. Supply trusted binaries and SHA256 digests.
 The supplied scenario must match `../applecider-dev-relay/scenarios/read.json`
 with SHA256 `b36852edf50c34ddfdf91790034e11c2515e005ed107b0fa84e63db1d5420f5a`.
@@ -106,12 +140,8 @@ and conservative retention uncertainty. Finite suite and E.5 runner remain uncha
 Review regressions additionally cover all truncated stop prefixes, full unread
 stderr with invalid stdin and failed stdout, timely/late EOSE while stdout pipe
 is prefilled, plus normal-drain controls. Linux pipe sizes come from F_GETPIPE_SZ;
-padding is drained separately before JSONL parsing. Each SDK replay runs all of
-`process`, `live_process`, `publish_process` and `verify_process`, with separate success/nonzero checks per suite.
+padding is drained separately before JSONL parsing.
 
-Run `python3 dev/test-check-sdk.py` for eleven fake-Cargo replay controls: all
-suites pass, each suite empty, each suite fails. Uses local archived commits;
-no SDK build or network. Real downstream replay remains a separate check.
 Diagnostics wait at most 50 ms per call; unread stderr cannot prevent process
 exit. SDK lease-monitor and control tasks join before SDK/network teardown.
 Blocked OS stdio work may remain until explicit process exit, as above.
@@ -125,9 +155,7 @@ signed valid/forged/duplicate frames and actual final store. Valid, invalid,
 duplicate and timeout-boundary cases each fail under worker-spawn execution,
 pass under shared LocalSet execution. No SDK internals or grace sleeps.
 
-SDK replay also runs the CLI binary test target, with its own nonzero success
-check, so SDK retirement regressions cannot be omitted from downstream evidence.
-Fake-Cargo replay controls cover each suite's empty/failure case independently.
+[SDK replay](#sdk-replay) includes binary retirement regressions.
 
 Noisy sibling regression sends verified duplicate frames while stdout stays full.
 Silent source must time out and stop must retire live source before drain.
@@ -141,7 +169,6 @@ one, exact retained note and source sighting.
 cargo test --locked --offline --test publish_process
 python3 -B dev/test-check-publish.py
 python3 -O -B dev/test-check-publish.py
-python3 -B dev/test-check-sdk.py
 ```
 
 Seven native publication process tests cover [command contract](publish.md).
@@ -151,9 +178,7 @@ wrong-ID OK from a later correct ACK, preserve accepted/rejected text and
 argument order, require unknown after silence/disconnect/cancellation, prove
 HTTP 403 unsent, reject input before contact and check EOF gating/teardown.
 Linux failing-output/stderr controls keep success/error exits separate.
-SDK replay now gates `process`, `live_process`, `publish_process`, `verify_process` and binary
-unit tests independently. Eleven fake-Cargo cases require nonempty success from
-each suite and reject each suite's empty/failing result.
+Use [SDK replay](#sdk-replay) for downstream execution and mocked runner checks.
 
 Frozen publication runner controls contain twelve groups, including partial
 stdin delivery, short writes and write/flush/close errors. Existing
@@ -192,7 +217,6 @@ remain separate from local publication work.
 
 ```sh
 cargo test --locked --offline --test verify_process -- --test-threads=1
-python3 -B dev/test-check-sdk.py
 ```
 
 Frozen independent `tests/verify_process.rs` checks seven Linux process cases:
@@ -201,8 +225,7 @@ every signed-field edit, strict fields/escaped duplicates, exact byte boundaries
 empty/usage and output failure. Fixture has valid 65527-byte object whose EVENT
 frame would exceed publication limit. Offline verification accepts that object.
 No signing, network or runtime binary override. Tests use Cargo-selected CLI.
-SDK replay requires verify suite separately nonempty/successful; mocked controls
-reject empty and failed verify suites. Existing finite/live/publish gates remain.
+Use [SDK replay](#sdk-replay) for downstream suite gates and mocked rejection checks.
 
 See [verify contract](verify.md) for byte/framing/error rules and public API map.
 Acceptance adoption requires exact frozen fixture or reviewed correction; never
@@ -226,9 +249,7 @@ Path regressions cover show/cancel alias suffix rejection with target unchanged,
 create no-replacement including dangling aliases, direct-path success, named-child
 requirements and private direct-parent policy across dot/separator spellings.
 
-SDK replay gates each schedule suite separately. Nineteen mocked Cargo cases
-require nine nonempty successful suites and reject each suite empty/failure.
-Run `python3 -B dev/test-check-sdk.py` after committing, runner archives HEAD.
+Use [SDK replay](#sdk-replay) for committed schedule suites and mocked rejection checks.
 Native full/fmt/strict Clippy/build and existing read/publication E2Es remain required.
 Parent owns independent review and actual downstream replay.
 
@@ -254,13 +275,10 @@ Ignored `crash_child` helper runs only through owning SIGKILL test.
 cargo test --locked --offline --test schedule_run_process
 cargo test --locked --offline --test schedule_run_controls
 cargo test --locked --offline --bin applecider-cli schedule::
-python3 -B dev/test-check-sdk.py
 ```
 
-SDK replay independently gates both G2 suites alongside existing suites. Nineteen
-fake-Cargo cases reject each of nine suites empty/failing, retain positive control.
-Commit first; runner archives HEAD. Parent owns actual SDK replay, independent
-review and CI. No power-loss, public-relay, Windows or performance claim.
+Use [SDK replay](#sdk-replay) for both G2 suites. Parent owns actual SDK replay,
+independent review and CI. No power-loss, public-relay, Windows or performance claim.
 
 G1 SIGINT control observes `/proc/PID/status` installed handler before signalling,
 keeps valid input writer open through bounded exit assertion, requires exit 1,
@@ -297,8 +315,8 @@ all-whitespace corrupt-state case remains sealed and unchanged.
 `schedule_run_controls` additionally fills owned Unix socket stdout before real
 CLI run. Two accepted results must persist despite bounded failed output; fresh
 show and refused restart prove no rollback/retry. Existing /dev/full and all G2
-controls remain. SDK replay continues gating same nine nonempty suites; new
-transition and pressure tests belong to already selected binary/control suites.
+controls remain. New transition and pressure tests belong to binary/control
+suites selected by [SDK replay](#sdk-replay).
 
 
 ## Shutdown-result and supervisor regressions
@@ -354,18 +372,9 @@ Adds normal/optimized SDK/G4 runner controls plus selected `dev/check-g4-suite`
 gate, avoiding duplicate native execution there. Default native test concurrency
 stays unchanged. Serial scheduling stays scoped to additive command.
 
-SDK replay retains original nine resolution/nonzero suite gates, adds nonempty
-serial `deferred_process`, then same protected default-image G4 gate inside
-archived CLI/SDK pair. Commit first; replay archives HEAD. Each archive retains
-its own sources/fixtures/output; shared owner independently owns fresh build
+[SDK replay](#sdk-replay) runs G4 inside archived CLI/SDK pair. Each archive
+retains its own sources/fixtures/output; shared G4 owner creates fresh build
 and image directories. Parent owns actual paired SDK replay and remote CI.
-
-`python3 -B dev/test-check-sdk.py` and optimized `python3 -O -B` variant need no
-adjacent SDK checkout. Strict inert Cargo/Git controls cover original scenarios,
-archive resolution, artifact ownership/identity/layout, command failures, exact
-G4 selection/results, private temp roots, caller sentinel preservation, native
-empty/ignored-only rejection and legitimate ignored-helper success. Current
-counts: 54 replay + 6 direct + 6 native scenarios, two unexpected-command probes.
 
 Frozen `acceptance/g4.rs`, SHA256
 `f6a64eb75d9a670bd954c7f19e9ab60eedb47d6843703159a7dc4f64ef11d93f`,
@@ -377,8 +386,6 @@ unconfirmed. Failed parallel run retained outside repo; no assertion changed. In
 separate from local command.
 
 ```sh
-python3 -B dev/test-check-sdk.py
-python3 -O -B dev/test-check-sdk.py
 dev/check-g4
 dev/check-g4-suite
 cargo test --locked --offline --bin applecider-cli deferred:: -- --test-threads=1
