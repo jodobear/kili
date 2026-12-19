@@ -48,6 +48,7 @@ impl Trial {
                 event: event.clone(),
                 attempt: None,
                 attempts: None,
+                deferred: None,
             },
         )
         .unwrap();
@@ -59,6 +60,8 @@ impl Trial {
             relays,
             allow_id: Some(event.id),
             timeout: 300,
+            deferred: false,
+            signer: None,
         };
         Self { path, opts, peers }
     }
@@ -164,7 +167,7 @@ fn partial(index: usize, reserved: bool, terminal: bool) -> Vec<&'static str> {
 }
 #[tokio::test]
 async fn clock_boundaries_and_failures_at_both_indices_before_and_after_reservation() {
-    for index in 0..2 {
+    for index in 0..3 {
         for durable in [false, true] {
             for (time, error) in [
                 (59, Some("not-due")),
@@ -212,7 +215,7 @@ async fn clock_boundaries_and_failures_at_both_indices_before_and_after_reservat
 }
 #[tokio::test]
 async fn permissions_content_identity_and_grant_rechecked_at_both_indices() {
-    for index in 0..2 {
+    for index in 0..3 {
         for durable in [false, true] {
             for fault in ["parent", "job", "state", "content", "grant", "identity"] {
                 let t = Trial::new().await;
@@ -284,7 +287,7 @@ async fn permissions_content_identity_and_grant_rechecked_at_both_indices() {
 }
 #[tokio::test]
 async fn commit_faults_keep_complete_snapshots_and_stop_dispatch() {
-    for index in 0..2 {
+    for index in 0..3 {
         for terminal in [false, true] {
             for fault in [
                 CommitStage::Write,
@@ -343,7 +346,7 @@ async fn save_barrier_retains_owner_and_next_peer_untouched() {
 }
 #[tokio::test]
 async fn stop_transitions_and_cleanup_precedence_at_both_indices() {
-    for index in 0..2 {
+    for index in 0..3 {
         for stage in [
             Stage::PeerSelected(index),
             Stage::PeerDurable(index),
@@ -390,7 +393,7 @@ async fn stop_transitions_and_cleanup_precedence_at_both_indices() {
 }
 #[tokio::test]
 async fn active_window_change_drains_ack_then_stops_suffix() {
-    for index in 0..2 {
+    for index in 0..3 {
         let t = Trial::new().await;
         let mut execution = t.execution();
         let clock = Rc::new(Cell::new(60));
@@ -447,7 +450,7 @@ fn otherwise_valid_state_plus_whitespace_exercises_size_ceiling() {
 }
 #[tokio::test]
 async fn active_permission_change_and_ack_stop_race_stop_suffix() {
-    for index in 0..2 {
+    for index in 0..3 {
         for mode in ["parent", "job", "state", "stop"] {
             let t = Trial::new().await;
             let mut execution = t.execution();
@@ -551,6 +554,8 @@ fn crash_child() {
         relays: job.relays,
         allow_id: Some(job.event.id),
         timeout: 300,
+        deferred: false,
+        signer: None,
     };
     let target = if mode == "durable" {
         Stage::PeerDurable(index)
@@ -580,7 +585,7 @@ fn crash_child() {
 async fn killed_after_reservation_and_observed_ack_at_both_indices_never_restarts() {
     use std::process::Stdio;
     use tokio::io::{AsyncBufReadExt, BufReader};
-    for index in 0..2 {
+    for index in 0..3 {
         for mode in ["durable", "observed"] {
             let t = Trial::new().await;
             let command = |mode: &str| {
@@ -657,7 +662,7 @@ async fn killed_after_reservation_and_observed_ack_at_both_indices_never_restart
 }
 #[tokio::test]
 async fn malformed_and_wrong_ack_then_silence_continues_to_next_peer() {
-    for index in 0..2 {
+    for index in 0..3 {
         let t = Trial::new().await;
         let mut execution = t.execution();
         let server = async {
@@ -700,7 +705,7 @@ async fn malformed_and_wrong_ack_then_silence_continues_to_next_peer() {
 }
 #[tokio::test]
 async fn cleanup_failure_without_stop_keeps_saved_ack_and_stops_suffix() {
-    for index in 0..2 {
+    for index in 0..3 {
         let t = Trial::new().await;
         let mut execution = t.execution();
         execution.checkpoint = Some(Box::new(move |stage| {
@@ -739,7 +744,7 @@ fn parser_preserves_implicit_port_rejection_with_multi() {
 }
 #[tokio::test]
 async fn parent_identity_replacement_fails_before_and_after_reservation() {
-    for index in 0..2 {
+    for index in 0..3 {
         for durable in [false, true] {
             let t = Trial::new().await;
             let mut execution = t.execution();
@@ -776,7 +781,7 @@ async fn parent_identity_replacement_fails_before_and_after_reservation() {
 }
 #[tokio::test]
 async fn terminal_commit_failure_beats_latched_stop_at_both_indices() {
-    for index in 0..2 {
+    for index in 0..3 {
         for fault in [
             CommitStage::Write,
             CommitStage::FileSync,
@@ -879,4 +884,13 @@ async fn actual_shutdown_failure_first_with_stop() {
 #[tokio::test]
 async fn actual_shutdown_failure_second_with_stop() {
     actual_shutdown_failure(1, true).await;
+}
+
+#[tokio::test]
+async fn actual_shutdown_failure_final() {
+    actual_shutdown_failure(2, false).await;
+}
+#[tokio::test]
+async fn actual_shutdown_failure_final_with_stop() {
+    actual_shutdown_failure(2, true).await;
 }

@@ -1,0 +1,1078 @@
+use super::*;
+use futures::FutureExt;
+use std::{cell::Cell, os::unix::fs::PermissionsExt, rc::Rc};
+fn fixture() -> Event {
+    let value: Value = serde_json::from_str(include_str!("../dev/publish.pinned.json")).unwrap();
+    checked_event(value["fixtures"][0].to_string().as_bytes()).unwrap()
+}
+fn grant() -> Grant {
+    Grant {
+        key: fixture().pubkey,
+        correlation: "a".repeat(64),
+        timeout: 500,
+    }
+}
+fn response() -> Vec<u8> {
+    format!("{}\n", json!({"type":"sign-response","version":1,"correlation":"a".repeat(64),"status":"signed","event":fixture()})).into_bytes()
+}
+fn pipes() -> (Pipes, pipe::Receiver, pipe::Sender) {
+    let (request_read, request_write) = std::io::pipe().unwrap();
+    let (response_read, response_write) = std::io::pipe().unwrap();
+    (
+        Pipes {
+            request: pipe::Sender::from_owned_fd(request_write.into()).unwrap(),
+            response: pipe::Receiver::from_owned_fd(response_read.into()).unwrap(),
+        },
+        pipe::Receiver::from_owned_fd(request_read.into()).unwrap(),
+        pipe::Sender::from_owned_fd(response_write.into()).unwrap(),
+    )
+}
+fn quiet_stop() -> crate::publish::Stop {
+    futures::future::pending().boxed().shared()
+}
+#[tokio::test(start_paused = true)]
+async fn adapter_real_deadline_frames_eof_and_ready_tie() {
+    for case in [
+        "before",
+        "tie",
+        "partial-open",
+        "missing-lf-open",
+        "no-eof",
+        "missing-lf-eof",
+        "empty-eof",
+    ] {
+        let (mut pipes, mut request, mut reply) = pipes();
+        pipes.request.writable().await.unwrap();
+        let mut bytes = response();
+        if case.starts_with("missing-lf") {
+            bytes.pop();
+        }
+        if case == "partial-open" {
+            bytes = b"{".to_vec();
+        }
+        if case == "empty-eof" {
+            bytes.clear();
+        }
+        let mut partial = false;
+        let grant = grant();
+        let event = fixture();
+        let future = pipes.exchange(b"request\n", &grant, &event, quiet_stop(), &mut partial);
+        tokio::pin!(future);
+        assert!(future.as_mut().now_or_never().is_none());
+        let mut request_bytes = [0; 8];
+        request.read_exact(&mut request_bytes).await.unwrap();
+        assert_eq!(&request_bytes, b"request\n");
+        reply.write_all(&bytes).await.unwrap();
+        let eof = matches!(case, "before" | "tie" | "missing-lf-eof" | "empty-eof");
+        let reply = if eof {
+            drop(reply);
+            None
+        } else {
+            Some(reply)
+        };
+        tokio::time::advance(Duration::from_millis(if case == "before" {
+            499
+        } else if case == "tie" {
+            500
+        } else {
+            0
+        }))
+        .await;
+        // Poll the real adapter explicitly. Never await a ready boundary and let
+        // Tokio auto-advance past the observation.
+        let result = future.as_mut().now_or_never();
+        match case {
+            "before" => assert_eq!(result.unwrap().unwrap().id, event.id),
+            "tie" => assert_eq!(result.unwrap().err(), Some("signer-timeout")),
+            "missing-lf-eof" => assert_eq!(result.unwrap().err(), Some("invalid-signer-response")),
+            "empty-eof" => assert_eq!(result.unwrap().err(), Some("signer-unavailable")),
+            _ => {
+                assert!(result.is_none());
+                tokio::time::advance(Duration::from_millis(500)).await;
+                assert_eq!(
+                    future.as_mut().now_or_never().unwrap().err(),
+                    Some("signer-timeout")
+                );
+            }
+        }
+        drop(reply);
+    }
+}
+#[tokio::test(start_paused = true)]
+async fn adapter_partial_request_same_deadline_with_real_backpressure() {
+    let (mut pipes, mut request, _reply) = pipes();
+    pipes.request.writable().await.unwrap();
+    let mut padding = 0;
+    loop {
+        match pipes.request.try_write(&[b'p'; 4096]) {
+            Ok(n) => padding += n,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(e) => panic!("{e}"),
+        }
+    }
+    assert!(padding >= 4096);
+    let mut freed = [0; 4096];
+    request.read_exact(&mut freed).await.unwrap();
+    assert_eq!(freed, [b'p'; 4096]);
+    let wire = format!(
+        "{}\n",
+        json!({"draft":{"content":"x".repeat(padding+8192)}})
+    )
+    .into_bytes();
+    let mut partial = false;
+    let grant = grant();
+    let event = fixture();
+    let future = pipes.exchange(&wire, &grant, &event, quiet_stop(), &mut partial);
+    tokio::pin!(future);
+    assert!(future.as_mut().now_or_never().is_none());
+    tokio::task::yield_now().await;
+    assert!(future.as_mut().now_or_never().is_none());
+    let mut original_padding = vec![0; padding - 4096];
+    request.read_exact(&mut original_padding).await.unwrap();
+    assert!(original_padding.iter().all(|b| *b == b'p'));
+    let mut actual = [0; 1];
+    request.read_exact(&mut actual).await.unwrap();
+    assert_eq!(
+        actual[0], wire[0],
+        "actual production request byte witnessed"
+    );
+    assert!(future.as_mut().now_or_never().is_none());
+    tokio::time::advance(Duration::from_millis(499)).await;
+    assert!(future.as_mut().now_or_never().is_none());
+    tokio::time::advance(Duration::from_millis(1)).await;
+    assert_eq!(
+        future.as_mut().now_or_never().unwrap().err(),
+        Some("signer-timeout")
+    );
+}
+struct Trial {
+    scratch: super::super::tests::Scratch,
+    opts: Options,
+    peer: tokio::net::TcpListener,
+}
+impl Trial {
+    async fn new() -> Self {
+        let scratch = super::super::tests::Scratch::new();
+        let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/", peer.local_addr().unwrap());
+        let opts = options(
+            &[
+                "create",
+                "--mode",
+                "sign-later",
+                "--job",
+                scratch.0.join("job").to_str().unwrap(),
+                "--due",
+                "60",
+                "--expires",
+                "120",
+                &url,
+            ]
+            .map(str::to_owned),
+        )
+        .unwrap();
+        let event = draft(&originals(&fixture()).to_string().into_bytes()).unwrap();
+        store(&opts, Some(event)).unwrap();
+        let opts = options(
+            &[
+                "run",
+                "--mode",
+                "sign-later",
+                "--job",
+                scratch.0.join("job").to_str().unwrap(),
+                "--allow-id",
+                &fixture().id,
+                "--allow-pubkey",
+                &fixture().pubkey,
+                "--correlation",
+                &"a".repeat(64),
+                "--signer-stdio",
+                "--signer-timeout-ms",
+                "500",
+                "--timeout-ms",
+                "200",
+                &url,
+            ]
+            .map(str::to_owned),
+        )
+        .unwrap();
+        Self {
+            scratch,
+            opts,
+            peer,
+        }
+    }
+    fn snapshot(&self, state: &str, signer: &str) {
+        let job = Job::read(&self.opts.job).unwrap();
+        assert_eq!(job.state, state);
+        assert_eq!(job.deferred.as_ref().unwrap().signer, signer);
+        assert!(job.attempts.is_none());
+        assert!(job.row("show")["event"].is_null());
+    }
+}
+#[tokio::test]
+async fn owner_claim_sync_failures_never_request_or_reserve() {
+    for fault in [
+        CommitStage::Write,
+        CommitStage::FileSync,
+        CommitStage::Rename,
+        CommitStage::DirectorySync,
+    ] {
+        let trial = Trial::new().await;
+        let (pipes, mut request, _reply) = pipes();
+        let mut execution = Execution {
+            signer_pipes: Some(pipes),
+            clock: Some(Box::new(|| Ok(60))),
+            checkpoint: Some(Box::new(move |stage| {
+                if stage == Stage::SignClaimCommit(fault) {
+                    Err("storage-failed")
+                } else {
+                    Ok(())
+                }
+            })),
+            ..Default::default()
+        };
+        assert_eq!(
+            dispatch_with(&trial.opts, &mut execution).await.err(),
+            Some("storage-failed")
+        );
+        let mut bytes = Vec::new();
+        request.read_to_end(&mut bytes).await.unwrap();
+        assert!(bytes.is_empty());
+        if fault == CommitStage::DirectorySync {
+            trial.snapshot("consumed", "unknown");
+        } else {
+            trial.snapshot("scheduled", "unrequested");
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), trial.peer.accept())
+                .await
+                .is_err()
+        );
+    }
+}
+#[tokio::test]
+async fn owner_post_claim_sync_window_permission_identity_matrix() {
+    for case in [
+        "stop",
+        "backward",
+        "expiry",
+        "clock-error",
+        "parent-permission",
+        "job-permission",
+        "state-permission",
+        "parent-identity",
+        "job-identity",
+        "state-identity",
+        "intent",
+        "grant-key",
+        "grant-id",
+        "grant-relay",
+    ] {
+        let trial = Trial::new().await;
+        let time = Rc::new(Cell::new(Ok(60)));
+        let stop_cell = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_reader = stop_cell.clone();
+        let stop = futures::future::poll_fn(move |_| {
+            if stop_reader.load(std::sync::atomic::Ordering::SeqCst) {
+                std::task::Poll::Ready(())
+            } else {
+                std::task::Poll::Pending
+            }
+        })
+        .boxed()
+        .shared();
+        let path = trial.opts.job.clone();
+        let root = trial.scratch.0.clone();
+        let change_time = time.clone();
+        let expected = match case {
+            "stop" => "interrupted",
+            "backward" => "not-due",
+            "expiry" => "expired",
+            "parent-permission" | "job-permission" => "invalid-policy",
+            "state-permission" | "intent" => "invalid-job",
+            "grant-key" | "grant-id" | "grant-relay" => "permission-denied",
+            _ => "storage-failed",
+        };
+        let (pipes, mut request, _reply) = pipes();
+        let mut execution = Execution {
+            post_claim_options: if case.starts_with("grant-") {
+                Some(Box::new(move |opts| match case {
+                    "grant-key" => opts.signer.as_mut().unwrap().key = "0".repeat(64),
+                    "grant-id" => opts.allow_id = Some("0".repeat(64)),
+                    "grant-relay" => opts.relays = vec!["ws://127.0.0.1:1/".into()],
+                    _ => unreachable!(),
+                }))
+            } else {
+                None
+            },
+            signer_pipes: Some(pipes),
+            stop: Some(stop),
+            clock: Some(Box::new(move || time.get())),
+            checkpoint: Some(Box::new(move |stage| {
+                if stage == Stage::SignClaimDurable {
+                    match case {
+                        "stop" => stop_cell.store(true, std::sync::atomic::Ordering::SeqCst),
+                        "backward" => change_time.set(Ok(59)),
+                        "expiry" => change_time.set(Ok(120)),
+                        "clock-error" => change_time.set(Err("storage-failed")),
+                        "parent-permission" => {
+                            fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap()
+                        }
+                        "job-permission" => {
+                            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap()
+                        }
+                        "state-permission" => fs::set_permissions(
+                            path.join("state.json"),
+                            fs::Permissions::from_mode(0o644),
+                        )
+                        .unwrap(),
+                        "parent-identity" => {
+                            fs::rename(&root, root.with_extension("held")).unwrap();
+                            DirBuilder::new().mode(0o700).create(&root).unwrap();
+                        }
+                        "job-identity" => {
+                            fs::rename(&path, path.with_extension("held")).unwrap();
+                            DirBuilder::new().mode(0o700).create(&path).unwrap();
+                        }
+                        "state-identity" => {
+                            let bytes = fs::read(path.join("state.json")).unwrap();
+                            fs::rename(path.join("state.json"), path.join("held-state")).unwrap();
+                            fs::write(path.join("state.json"), bytes).unwrap();
+                            fs::set_permissions(
+                                path.join("state.json"),
+                                fs::Permissions::from_mode(0o600),
+                            )
+                            .unwrap();
+                        }
+                        "intent" => {
+                            let mut job = Job::read(&path).unwrap();
+                            job.due = 61;
+                            commit(&path, &private_dir(&path).unwrap(), &job).unwrap();
+                        }
+                        "grant-key" | "grant-id" | "grant-relay" => (),
+                        _ => unreachable!(),
+                    }
+                }
+                Ok(())
+            })),
+            ..Default::default()
+        };
+        let result = dispatch_with(&trial.opts, &mut execution).await;
+        let mut bytes = Vec::new();
+        request.read_to_end(&mut bytes).await.unwrap();
+        assert!(
+            bytes.is_empty(),
+            "no actual request byte after {case}, observed {} bytes: {}",
+            bytes.len(),
+            String::from_utf8_lossy(&bytes)
+        );
+        assert_eq!(result.err(), Some(expected), "{case}");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), trial.peer.accept())
+                .await
+                .is_err()
+        );
+        match case {
+            "parent-identity" => {
+                fs::remove_dir(&trial.scratch.0).unwrap();
+                fs::rename(trial.scratch.0.with_extension("held"), &trial.scratch.0).unwrap();
+            }
+            "job-identity" => {
+                fs::remove_dir(&trial.opts.job).unwrap();
+                fs::rename(trial.opts.job.with_extension("held"), &trial.opts.job).unwrap();
+            }
+            _ => (),
+        }
+        for path in [&trial.scratch.0, &trial.opts.job] {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        fs::set_permissions(
+            trial.opts.job.join("state.json"),
+            fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+        trial.snapshot("consumed", "unknown");
+        let show = fresh(&trial.opts.job, "show").await;
+        assert_eq!(show["state"], "consumed");
+        assert_eq!(show["signer"], "unknown");
+        assert_eq!(show["event"], Value::Null);
+        assert_eq!(show["attempts"], json!([]));
+        assert_eq!(show["signer_error"], Value::Null);
+        for action in ["run", "cancel"] {
+            assert_eq!(
+                fresh(&trial.opts.job, action).await["error"],
+                "already-consumed"
+            );
+        }
+        assert_eq!(
+            dispatch_with(&trial.opts, &mut Execution::default())
+                .await
+                .err(),
+            Some("already-consumed")
+        );
+    }
+}
+async fn host_reply(
+    mut request: pipe::Receiver,
+    mut reply: pipe::Sender,
+    peer: &tokio::net::TcpListener,
+) {
+    let mut bytes = Vec::new();
+    loop {
+        let mut byte = [0];
+        tokio::select! {
+            _ = peer.accept() => panic!("relay contact before signed reply"),
+            n = request.read(&mut byte) => { assert_eq!(n.unwrap(),1); bytes.push(byte[0]); },
+        }
+        if bytes.ends_with(b"\n") {
+            break;
+        }
+    }
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(value["type"], "sign-request");
+    assert_eq!(value["id"], fixture().id);
+    assert_eq!(value["draft"], originals(&fixture()));
+    assert_eq!(value["due"], 60);
+    assert_eq!(value["expires"], 120);
+    reply.write_all(&response()).await.unwrap();
+    drop(reply);
+    let mut remaining = Vec::new();
+    request.read_to_end(&mut remaining).await.unwrap();
+    assert!(remaining.is_empty(), "exactly one request");
+}
+async fn accepted(peer: &tokio::net::TcpListener) {
+    use futures::{SinkExt, StreamExt};
+    let (stream, _) = peer.accept().await.unwrap();
+    let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+    let message = socket.next().await.unwrap().unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(message.to_text().unwrap()).unwrap(),
+        json!(["EVENT", fixture()])
+    );
+    socket
+        .send(tokio_tungstenite::tungstenite::Message::Text(
+            json!(["OK", fixture().id, true, "fixture replay"])
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+    while let Some(message) = socket.next().await {
+        if message.unwrap().is_close() {
+            break;
+        }
+    }
+}
+#[tokio::test]
+async fn owner_signed_save_faults_precede_every_reservation() {
+    for fault in [
+        CommitStage::Write,
+        CommitStage::FileSync,
+        CommitStage::Rename,
+        CommitStage::DirectorySync,
+    ] {
+        let trial = Trial::new().await;
+        let (pipes, request, reply) = pipes();
+        let mut execution = Execution {
+            signer_pipes: Some(pipes),
+            clock: Some(Box::new(|| Ok(60))),
+            checkpoint: Some(Box::new(move |stage| {
+                if stage == Stage::SignSaveCommit(fault) {
+                    Err("storage-failed")
+                } else {
+                    Ok(())
+                }
+            })),
+            ..Default::default()
+        };
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::select! {
+                _ = trial.peer.accept() => panic!("forbidden relay contact before durable signed result"),
+                result = async { tokio::join!(dispatch_with(&trial.opts, &mut execution), host_reply(request, reply, &trial.peer)) } => result,
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(result.err(), Some("storage-failed"));
+        let job = Job::read(&trial.opts.job).unwrap();
+        assert_eq!(job.state, "consumed");
+        assert!(job.attempts.is_none());
+        assert_eq!(
+            job.deferred.as_ref().unwrap().signer,
+            if fault == CommitStage::DirectorySync {
+                "signed"
+            } else {
+                "unknown"
+            }
+        );
+        assert_eq!(
+            dispatch_with(&trial.opts, &mut Execution::default())
+                .await
+                .err(),
+            Some("already-consumed")
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), trial.peer.accept())
+                .await
+                .is_err()
+        );
+    }
+}
+#[tokio::test]
+async fn owner_after_reply_and_signed_sync_wall_stop_permission_matrix() {
+    for barrier in [Stage::SignResponse, Stage::SignSaved] {
+        for case in [
+            "due",
+            "last-valid",
+            "backward",
+            "expiry",
+            "clock-error",
+            "stop",
+            "permission",
+        ] {
+            let trial = Trial::new().await;
+            let (pipes, request, reply) = pipes();
+            let time = Rc::new(Cell::new(Ok(60)));
+            let change_time = time.clone();
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let stop_reader = stop.clone();
+            let stop_signal = futures::future::poll_fn(move |_| {
+                if stop_reader.load(std::sync::atomic::Ordering::SeqCst) {
+                    std::task::Poll::Ready(())
+                } else {
+                    std::task::Poll::Pending
+                }
+            })
+            .boxed()
+            .shared();
+            let path = trial.opts.job.clone();
+            let mut execution = Execution {
+                signer_pipes: Some(pipes),
+                stop: Some(stop_signal),
+                clock: Some(Box::new(move || time.get())),
+                checkpoint: Some(Box::new(move |stage| {
+                    if stage == barrier {
+                        match case {
+                            "due" => change_time.set(Ok(60)),
+                            "last-valid" => change_time.set(Ok(119)),
+                            "backward" => change_time.set(Ok(59)),
+                            "expiry" => change_time.set(Ok(120)),
+                            "clock-error" => change_time.set(Err("storage-failed")),
+                            "stop" => stop.store(true, std::sync::atomic::Ordering::SeqCst),
+                            "permission" => {
+                                fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+                                    .unwrap()
+                            }
+                            _ => unreachable!(),
+                        }
+                    }
+                    Ok(())
+                })),
+                ..Default::default()
+            };
+            let positive = matches!(case, "due" | "last-valid");
+            let server = async {
+                host_reply(request, reply, &trial.peer).await;
+                if positive {
+                    accepted(&trial.peer).await;
+                }
+            };
+            let (result, ()) = tokio::time::timeout(Duration::from_secs(4), async {
+                tokio::join!(dispatch_with(&trial.opts, &mut execution), server)
+            })
+            .await
+            .unwrap();
+            fs::set_permissions(&trial.opts.job, fs::Permissions::from_mode(0o700)).unwrap();
+            let job = Job::read(&trial.opts.job).unwrap();
+            if positive {
+                assert_eq!(result.unwrap()["attempts"][0]["outcome"], "accepted");
+                assert_eq!(job.state, "attempted");
+                assert_eq!(job.row("show")["event"], json!(fixture()));
+            } else {
+                assert_eq!(
+                    result.err(),
+                    Some(match case {
+                        "backward" => "not-due",
+                        "expiry" => "expired",
+                        "stop" => "interrupted",
+                        "permission" => "invalid-policy",
+                        _ => "storage-failed",
+                    })
+                );
+                assert_eq!(job.state, "consumed");
+                assert!(job.attempts.is_none());
+                assert_eq!(
+                    job.deferred.as_ref().unwrap().signer,
+                    if barrier == Stage::SignSaved {
+                        "signed"
+                    } else {
+                        "unknown"
+                    }
+                );
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(10), trial.peer.accept())
+                        .await
+                        .is_err()
+                );
+            }
+            assert_eq!(
+                dispatch_with(&trial.opts, &mut Execution::default())
+                    .await
+                    .err(),
+                Some("already-consumed")
+            );
+        }
+    }
+}
+#[test]
+#[ignore = "owned G4 crash and initial-lock child only"]
+fn process_child() {
+    let job_path = PathBuf::from(std::env::var_os("G4_TEST_JOB").unwrap());
+    let mode = std::env::var("G4_TEST_MODE").unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let job = Job::read(&job_path).unwrap();
+    let mut args = vec![
+        "run".into(),
+        "--mode".into(),
+        "sign-later".into(),
+        "--job".into(),
+        job_path.to_str().unwrap().into(),
+        "--allow-id".into(),
+        job.event.id.clone(),
+        "--allow-pubkey".into(),
+        job.event.pubkey.clone(),
+        "--correlation".into(),
+        std::env::var("G4_TEST_CORRELATION").unwrap_or_else(|_| "a".repeat(64)),
+        "--signer-stdio".into(),
+        "--signer-timeout-ms".into(),
+        "5000".into(),
+        "--timeout-ms".into(),
+        "200".into(),
+    ];
+    args.extend(job.relays.clone());
+    if matches!(mode.as_str(), "show" | "cancel" | "run") {
+        if mode != "run" {
+            args = vec![mode, "--job".into(), job_path.to_str().unwrap().into()];
+        }
+        std::process::exit(runtime.block_on(execute(args)));
+    }
+    let opts = options(&args).unwrap();
+    let clock_path = job_path.parent().unwrap().join("controlled-clock");
+    let mut execution = Execution {
+        clock: Some(Box::new(move || {
+            if clock_path.exists() {
+                fs::read_to_string(&clock_path)
+                    .map_err(|_| "storage-failed")?
+                    .parse()
+                    .map_err(|_| "storage-failed")
+            } else {
+                Ok(60)
+            }
+        })),
+        checkpoint: Some(Box::new(move |stage| {
+            let gate = match mode.as_str() {
+                "claim" => Stage::SignClaimDurable,
+                "reply" => Stage::SignResponse,
+                "signed" => Stage::SignSaved,
+                "reserved" => Stage::PeerDurable(0),
+                "ack" => Stage::PeerObserved(0, "accepted"),
+                "race" => Stage::BeforeLock,
+                _ => panic!("unknown child mode"),
+            };
+            if stage == gate {
+                eprintln!("G4_BARRIER");
+                std::io::stderr().flush().unwrap();
+                if mode != "race" {
+                    loop {
+                        std::thread::park();
+                    }
+                }
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line).unwrap();
+                assert_eq!(line, "go\n");
+            }
+            Ok(())
+        })),
+        ..Default::default()
+    };
+    let result = runtime.block_on(dispatch_with(&opts, &mut execution));
+    match result {
+        Ok(row) => {
+            println!("{row}");
+            std::process::exit(0);
+        }
+        Err(error) => {
+            println!(
+                "{}",
+                json!({"type":"schedule","action":"run","error":error})
+            );
+            std::process::exit(1);
+        }
+    }
+}
+fn child(path: &Path, mode: &str) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(std::env::current_exe().unwrap());
+    cmd.args([
+        "--ignored",
+        "--exact",
+        "schedule::deferred::tests::process_child",
+        "--nocapture",
+    ])
+    .env("G4_TEST_JOB", path)
+    .env("G4_TEST_MODE", mode)
+    .stdin(std::process::Stdio::piped())
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::piped())
+    .kill_on_drop(true);
+    cmd
+}
+async fn barrier(stderr: &mut tokio::io::BufReader<tokio::process::ChildStderr>) {
+    use tokio::io::AsyncBufReadExt;
+    loop {
+        let mut line = String::new();
+        assert!(stderr.read_line(&mut line).await.unwrap() > 0);
+        if line == "G4_BARRIER\n" {
+            break;
+        }
+    }
+}
+async fn json_line(stdout: &mut tokio::io::BufReader<tokio::process::ChildStdout>) -> Value {
+    use tokio::io::AsyncBufReadExt;
+    loop {
+        let mut line = String::new();
+        assert!(stdout.read_line(&mut line).await.unwrap() > 0);
+        if line.starts_with('{') {
+            return serde_json::from_str(&line).unwrap();
+        }
+    }
+}
+async fn fresh(path: &Path, mode: &str) -> Value {
+    let mut process = child(path, mode).spawn().unwrap();
+    drop(process.stdin.take());
+    let mut stdout = tokio::io::BufReader::new(process.stdout.take().unwrap());
+    let row = json_line(&mut stdout).await;
+    let status = process.wait().await.unwrap();
+    assert_eq!(status.code(), Some(if mode == "show" { 0 } else { 1 }));
+    row
+}
+#[tokio::test]
+async fn owner_actual_sigkill_claim_reply_signed_recovery_no_repeat() {
+    for mode in ["claim", "reply", "signed", "reserved", "ack"] {
+        let trial = Trial::new().await;
+        let mut process = child(&trial.opts.job, mode).spawn().unwrap();
+        let pid = process.id().unwrap();
+        let mut stderr = tokio::io::BufReader::new(process.stderr.take().unwrap());
+        let mut stdout = tokio::io::BufReader::new(process.stdout.take().unwrap());
+        if mode != "claim" {
+            let request = tokio::time::timeout(Duration::from_secs(3), json_line(&mut stdout))
+                .await
+                .unwrap();
+            assert_eq!(request["type"], "sign-request");
+            let mut stdin = process.stdin.take().unwrap();
+            stdin.write_all(&response()).await.unwrap();
+            drop(stdin);
+        }
+        let mut observed_socket = if mode == "ack" {
+            use futures::{SinkExt, StreamExt};
+            let (stream, _) = trial.peer.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let message = socket.next().await.unwrap().unwrap();
+            assert_eq!(
+                serde_json::from_str::<Value>(message.to_text().unwrap()).unwrap(),
+                json!(["EVENT", fixture()])
+            );
+            socket
+                .send(tokio_tungstenite::tungstenite::Message::Text(
+                    json!(["OK", fixture().id, true, "fixture replay"])
+                        .to_string()
+                        .into(),
+                ))
+                .await
+                .unwrap();
+            Some(socket)
+        } else {
+            None
+        };
+        tokio::time::timeout(Duration::from_secs(3), barrier(&mut stderr))
+            .await
+            .unwrap();
+        assert!(
+            tokio::process::Command::new("kill")
+                .args(["-KILL", &pid.to_string()])
+                .status()
+                .await
+                .unwrap()
+                .success()
+        );
+        let status = tokio::time::timeout(Duration::from_secs(3), process.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(status.signal(), Some(9));
+        let row = fresh(&trial.opts.job, "show").await;
+        let attempted = matches!(mode, "reserved" | "ack");
+        let signed = matches!(mode, "signed" | "reserved" | "ack");
+        assert_eq!(
+            row["state"],
+            if attempted { "attempted" } else { "consumed" }
+        );
+        assert_eq!(
+            row["attempts"],
+            if attempted {
+                json!([{"relay": trial.opts.relays[0], "outcome":"unknown", "message":null}])
+            } else {
+                json!([])
+            }
+        );
+        assert_eq!(row["signer"], if signed { "signed" } else { "unknown" });
+        assert_eq!(
+            row["event"],
+            if signed {
+                json!(fixture())
+            } else {
+                Value::Null
+            }
+        );
+        drop(observed_socket.take());
+        for action in ["run", "cancel"] {
+            assert_eq!(
+                fresh(&trial.opts.job, action).await["error"],
+                "already-consumed"
+            );
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), trial.peer.accept())
+                .await
+                .is_err()
+        );
+    }
+}
+#[tokio::test]
+async fn owner_simultaneous_initial_executors_one_prompt_and_nonblocking_loser() {
+    for (reverse, expire) in [(false, false), (true, false), (false, true), (true, true)] {
+        let trial = Trial::new().await;
+        let mut a = child(&trial.opts.job, "race").spawn().unwrap();
+        let mut b = child(&trial.opts.job, "race")
+            .env("G4_TEST_CORRELATION", "b".repeat(64))
+            .spawn()
+            .unwrap();
+        let mut ae = tokio::io::BufReader::new(a.stderr.take().unwrap());
+        let mut be = tokio::io::BufReader::new(b.stderr.take().unwrap());
+        tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(barrier(&mut ae), barrier(&mut be));
+        })
+        .await
+        .unwrap();
+        if reverse {
+            b.stdin.as_mut().unwrap().write_all(b"go\n").await.unwrap();
+            a.stdin.as_mut().unwrap().write_all(b"go\n").await.unwrap();
+        } else {
+            a.stdin.as_mut().unwrap().write_all(b"go\n").await.unwrap();
+            b.stdin.as_mut().unwrap().write_all(b"go\n").await.unwrap();
+        }
+        let mut ao = tokio::io::BufReader::new(a.stdout.take().unwrap());
+        let mut bo = tokio::io::BufReader::new(b.stdout.take().unwrap());
+        let (ar, br) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(json_line(&mut ao), json_line(&mut bo))
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            [&ar, &br]
+                .iter()
+                .filter(|r| r["type"] == "sign-request")
+                .count(),
+            1
+        );
+        let (winner, loser) = if ar["type"] == "sign-request" {
+            (&mut a, &mut b)
+        } else {
+            (&mut b, &mut a)
+        };
+        let winner_token = if ar["type"] == "sign-request" {
+            ar["correlation"].clone()
+        } else {
+            br["correlation"].clone()
+        };
+        let loser_row = if ar["type"] == "sign-request" { br } else { ar };
+        assert_eq!(loser_row["error"], "storage-failed");
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), loser.wait())
+                .await
+                .unwrap()
+                .unwrap()
+                .code(),
+            Some(1)
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), trial.peer.accept())
+                .await
+                .is_err()
+        );
+        if expire {
+            fs::write(trial.scratch.0.join("controlled-clock"), "120").unwrap();
+        }
+        let mut input = winner.stdin.take().unwrap();
+        input.write_all(format!("{}\n", json!({"type":"sign-response","version":1,"correlation":winner_token,"status":"signed","event":fixture()})).as_bytes()).await.unwrap();
+        drop(input);
+        if expire {
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(2), winner.wait())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .code(),
+                Some(1)
+            );
+            let row = fresh(&trial.opts.job, "show").await;
+            assert_eq!(row["state"], "consumed");
+            assert_eq!(row["signer"], "unknown");
+            assert_eq!(row["attempts"], json!([]));
+            assert!(
+                tokio::time::timeout(Duration::from_millis(10), trial.peer.accept())
+                    .await
+                    .is_err()
+            );
+        } else {
+            let ((), status) = tokio::time::timeout(Duration::from_secs(4), async {
+                tokio::join!(accepted(&trial.peer), winner.wait())
+            })
+            .await
+            .unwrap();
+            assert_eq!(status.unwrap().code(), Some(0));
+            assert_eq!(
+                fresh(&trial.opts.job, "show").await["attempts"][0]["outcome"],
+                "accepted"
+            );
+        }
+        assert_eq!(
+            fresh(&trial.opts.job, "run").await["error"],
+            "already-consumed"
+        );
+    }
+}
+
+#[test]
+fn draft_actual_input_and_sdk_event_bounds_preserve_values() {
+    let original = originals(&fixture());
+    let mut bytes = original.to_string().into_bytes();
+    bytes.resize(65536, b' ');
+    assert_eq!(draft(&bytes).unwrap().id, fixture().id);
+    bytes.push(b' ');
+    assert_eq!(draft(&bytes).err(), Some("too-large"));
+    let mut value = original.clone();
+    value["content"] = json!("");
+    let empty = draft(value.to_string().as_bytes()).unwrap();
+    let overhead = ClientMessage::Event(empty).to_json().unwrap().len();
+    value["content"] = json!("x".repeat(65536 - overhead));
+    let exact = draft(value.to_string().as_bytes()).unwrap();
+    assert_eq!(ClientMessage::Event(exact).to_json().unwrap().len(), 65536);
+    value["content"].as_str().unwrap();
+    value["content"] = json!(format!("{}x", value["content"].as_str().unwrap()));
+    assert_eq!(draft(value.to_string().as_bytes()).err(), Some("too-large"));
+    for content in ["quote\"backslash\\control\u{0}newline\n", "日本語🦀"] {
+        value["content"] = json!(content);
+        assert_eq!(
+            originals(&draft(value.to_string().as_bytes()).unwrap()),
+            value
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn adapter_invalid_complete_frame_terminal_before_eof() {
+    for bytes in [b"{invalid".to_vec(),format!("{}\n",json!({"type":"sign-response","version":1,"correlation":"b".repeat(64),"status":"signed","event":fixture()})).into_bytes()] {
+        let (mut pipes,mut request,mut reply)=pipes();pipes.request.writable().await.unwrap();
+        let grant=grant();let event=fixture();let mut partial=false;
+        let future=pipes.exchange(b"request\n",&grant,&event,quiet_stop(),&mut partial);tokio::pin!(future);
+        assert!(future.as_mut().now_or_never().is_none());
+        let mut buf=[0;8];request.read_exact(&mut buf).await.unwrap();reply.write_all(&bytes).await.unwrap();
+        let mut result=None;
+        for _ in 0..10 {tokio::task::yield_now().await;result=future.as_mut().now_or_never();if result.is_some(){break;}}
+        assert_eq!(result.expect("invalid first input must finish while peer remains open").err(),Some("invalid-signer-response"));
+    }
+}
+
+#[tokio::test]
+async fn owner_positive_observes_signed_snapshot_before_first_reservation() {
+    let trial = Trial::new().await;
+    let (pipes, request, reply) = pipes();
+    let observed = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = observed.clone();
+    let path = trial.opts.job.clone();
+    let mut execution = Execution {
+        signer_pipes: Some(pipes),
+        clock: Some(Box::new(|| Ok(60))),
+        checkpoint: Some(Box::new(move |stage| {
+            if matches!(
+                stage,
+                Stage::SignClaimDurable
+                    | Stage::SignResponse
+                    | Stage::SignSaved
+                    | Stage::PeerSelected(0)
+                    | Stage::PeerDurable(0)
+            ) {
+                let stored = Job::read(&path).unwrap();
+                if matches!(stage, Stage::SignClaimDurable | Stage::SignResponse) {
+                    assert_eq!(stored.deferred.as_ref().unwrap().signer, "unknown");
+                    assert!(stored.attempts.is_none());
+                } else {
+                    assert_eq!(stored.row("show")["event"], json!(fixture()));
+                    assert_eq!(stored.deferred.as_ref().unwrap().signer, "signed");
+                    assert_eq!(stored.attempts.is_some(), stage == Stage::PeerDurable(0));
+                }
+                seen.borrow_mut().push(stage);
+            }
+            Ok(())
+        })),
+        ..Default::default()
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::join!(dispatch_with(&trial.opts, &mut execution), async {
+            host_reply(request, reply, &trial.peer).await;
+            accepted(&trial.peer).await;
+        })
+    })
+    .await
+    .unwrap();
+    assert_eq!(result.unwrap()["attempts"][0]["outcome"], "accepted");
+    assert_eq!(
+        *observed.borrow(),
+        vec![
+            Stage::SignClaimDurable,
+            Stage::SignResponse,
+            Stage::SignSaved,
+            Stage::PeerSelected(0),
+            Stage::PeerDurable(0)
+        ]
+    );
+    assert_eq!(
+        fresh(&trial.opts.job, "show").await["event"],
+        json!(fixture())
+    );
+    for action in ["run", "cancel"] {
+        assert_eq!(
+            fresh(&trial.opts.job, action).await["error"],
+            "already-consumed"
+        );
+    }
+}
+#[tokio::test]
+async fn stored_deferred_duplicate_member_never_silently_collapses() {
+    let trial = Trial::new().await;
+    let path = trial.opts.job.join("state.json");
+    let original = fs::read_to_string(&path).unwrap();
+    let changed = original.replacen(
+        "\"pubkey\":",
+        &format!("\"pubkey\":\"{}\",\"pubkey\":", fixture().pubkey),
+        1,
+    );
+    assert_ne!(original, changed);
+    fs::write(&path, changed).unwrap();
+    assert_eq!(Job::read(&trial.opts.job).err(), Some("invalid-job"));
+}

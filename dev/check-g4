@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Additive frozen G4 suite plus unchanged native suites. No external runner.
+set -euo pipefail
+export TMPDIR="$HOME/.cache/tmp" TMP="$HOME/.cache/tmp" TEMP="$HOME/.cache/tmp"
+export CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS=2 RUSTUP_TOOLCHAIN=1.100.1
+cd "$(dirname "$0")/.."
+cargo build --locked --offline
+metadata=$(cargo metadata --locked --offline --no-deps --format-version 1)
+target=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' <<< "$metadata")
+export CLI_UNDER_TEST="$target/debug/applecider-cli"
+export SCHEDULE_TEST_ROOT
+SCHEDULE_TEST_ROOT=$(mktemp -d "$TMPDIR/g4-native.XXXXXXXX")
+trap 'rmdir -- "$SCHEDULE_TEST_ROOT"' EXIT
+cargo test --locked --offline --all-targets --features g4-acceptance -- --test-threads=1

@@ -36,6 +36,11 @@ Create verifies one pre-signed object through EOF. Same publication input/wire/U
 Show prints exact event and policy; cancel durable/idempotent. No path replacement.
 Run: fresh exact ID/complete ordered destination grant, due <= now < expires, one durable attempt.
 Attempted jobs never resend or cancel. No signing, daemon or retry. See docs/schedule.md.
+Sign-later adds --mode sign-later to create/run. Create accepts exact five-field draft.
+Run also requires --allow-pubkey HEX --correlation HEX --signer-stdio --signer-timeout-ms MS.
+Host owns fresh exclusive private stdin/stdout pipes. CLI launches no signer.
+One sign-request JSONL precedes terminal result; response must end with LF and EOF.
+Consumed jobs never prompt or publish again, including after signer failure.
 
 verify [--jsonl]: offline signed event verification, no relay access.
 One object through EOF, or one object per LF-delimited line. <=65536 input bytes.

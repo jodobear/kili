@@ -1,8 +1,8 @@
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
-struct Scratch(PathBuf);
+pub(super) struct Scratch(pub(super) PathBuf);
 impl Scratch {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let path = std::env::temp_dir().join(format!(
             "schedule-commit-{}-{}",
@@ -27,6 +27,7 @@ fn job() -> Job {
         state: "cancelled".into(),
         attempt: None,
         attempts: None,
+        deferred: None,
         event: checked_event(fixture["fixtures"][0].to_string().as_bytes()).unwrap(),
     }
 }
@@ -88,6 +89,8 @@ fn run_options(path: PathBuf, relay: String, event: &Event) -> Options {
         relays: vec![relay],
         allow_id: Some(event.id.clone()),
         timeout: 300,
+        deferred: false,
+        signer: None,
     }
 }
 fn scheduled(scratch: &Scratch, relay: String, due: u64, expires: u64) -> Options {
