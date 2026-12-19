@@ -37,8 +37,12 @@ dev/check-sdk ../rustic-applesauce 59b78f4481d059bbb658b520f5ee93cf2a2bac59
 ```
 
 Runner prints app and SDK SHAs, archives both commits into temporary dirs,
-changes dependency to archived SDK only, checks Cargo metadata selected that
-copy, then runs locked offline process and binary suites. Each suite needs a
+then changes only the archived SDK dependency and lock entry. Locked offline
+`cargo pkgid` requires one unambiguous SDK at the archived path. `cargo tree`
+checks the archived CLI root and its direct normal SDK dependency, including
+version and path. Cargo applies `build.target` and `CARGO_BUILD_TARGET` as for
+the suites. Cache dependencies for the selected target before offline replay.
+Unused targets need no downloads. Each locked offline suite needs a
 nonzero passing count. Failed or empty suites fail runner.
 Current app pin and either checkout stay untouched. Each replay owns its target.
 Runner uses Rust 1.100.1, two jobs and `$HOME/.cache/tmp`; cached deps required.
@@ -361,7 +365,7 @@ adjacent SDK checkout. Strict inert Cargo/Git controls cover original scenarios,
 archive resolution, artifact ownership/identity/layout, command failures, exact
 G4 selection/results, private temp roots, caller sentinel preservation, native
 empty/ignored-only rejection and legitimate ignored-helper success. Current
-counts: 43 replay + 6 direct + 6 native scenarios, two unexpected-command probes.
+counts: 54 replay + 6 direct + 6 native scenarios, two unexpected-command probes.
 
 Frozen `acceptance/g4.rs`, SHA256
 `f6a64eb75d9a670bd954c7f19e9ab60eedb47d6843703159a7dc4f64ef11d93f`,

@@ -23,6 +23,8 @@ export CARGO_TARGET_DIR="$work/target"
 python3 - <<'PY'
 from pathlib import Path
 import re
+import subprocess
+from urllib.parse import unquote
 
 manifest = Path("Cargo.toml")
 lock = Path("Cargo.lock")
@@ -39,16 +41,31 @@ if locked.count(source) != 1:
     raise SystemExit("Expected one matching SDK lock entry")
 manifest.write_text(original.replace(match[0], 'applecider = { path = "../sdk" }'))
 lock.write_text(locked.replace(source, ""))
-PY
-cargo metadata --locked --format-version 1 > "$work/metadata.json"
-python3 - "$work/metadata.json" <<'PY'
-import json, sys
-from pathlib import Path
 
-packages = json.loads(Path(sys.argv[1]).read_text())["packages"]
-sdk = [p["manifest_path"] for p in packages if p["name"] == "applecider"]
-if sdk != [str(Path("../sdk/Cargo.toml").resolve())]:
-    raise SystemExit(f"Unexpected SDK resolution: {sdk}")
+def cargo(command, *args):
+    result = subprocess.run(["cargo", command, "--locked", "--offline", *args],
+                            stdout=subprocess.PIPE, text=True)
+    if result.returncode:
+        raise SystemExit(result.returncode)
+    return result.stdout.splitlines()
+
+# pkgid rejects ambiguous names across the lock, including inactive targets.
+sdk = Path("../sdk").resolve()
+ids = cargo("pkgid", "applecider")
+prefix = f"path+{unquote(sdk.as_uri())}#applecider@"
+identity = unquote(ids[0]) if len(ids) == 1 else ""
+if not identity.startswith(prefix) or identity == prefix:
+    raise SystemExit(f"Unexpected SDK resolution: {ids}")
+version = identity[len(prefix):]
+
+# Let Cargo apply the same target settings as the test and build commands.
+tree = cargo("tree", "--color", "never", "--edges", "normal", "--prefix", "depth", "--depth", "1")
+root = rf"0applecider-cli v\S+ \({re.escape(str(Path.cwd()))}\)"
+if not tree or not re.fullmatch(root, tree[0]) or any(not line.startswith("1") for line in tree[1:]):
+    raise SystemExit(f"Unexpected CLI root or tree depth: {tree}")
+direct = [line for line in tree[1:] if line.startswith("1applecider ")]
+if direct != [f"1applecider v{version} ({sdk})"]:
+    raise SystemExit(f"Unexpected direct SDK: {direct}")
 PY
 for suite in process live_process publish_process verify_process schedule_process schedule_storage schedule_run_process schedule_run_controls; do
   cargo test --locked --offline --test "$suite" | tee "$work/results-$suite"
