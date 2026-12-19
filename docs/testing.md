@@ -295,3 +295,36 @@ CLI run. Two accepted results must persist despite bounded failed output; fresh
 show and refused restart prove no rollback/retry. Existing /dev/full and all G2
 controls remain. SDK replay continues gating same nine nonempty suites; new
 transition and pressure tests belong to already selected binary/control suites.
+
+
+## Shutdown-result and supervisor regressions
+
+`cargo test --locked --offline --bin applecider-cli actual_shutdown_failure`
+runs four independent cases: first/second peer, with/without latched stop.
+Compile-time-only result seam changes actual `Publication.shutdown_ok` after
+real matching ACK and clean owned transport. Production refusal gate then must
+return `storage-failed`, preserve exact saved ACK/event/prefix, leave suffix
+unstarted, reserve/contact nobody later and refuse restart. Existing checkpoint
+controls remain; they establish checkpoint propagation only. They cannot replace
+failed-publication-result coverage.
+
+Delete only multi-path production `!result.shutdown_ok` refusal in disposable
+source copy, retain every checkpoint. All four new cases must fail independently;
+previous 24 unit cases passed against that deletion in independent review.
+Original eight mutation claims split into seven production-risk kills plus one
+hook-only kill. New actual-gate mutation supplies missing production coverage.
+Mutation runs own initially empty targets; clear app artifacts before rebuilding
+changed source/tests. Require fresh compilation and nonempty runtime failures.
+
+`python3 -B dev/test-check-relay.py` and `python3 -O -B dev/test-check-relay.py`
+retain interrupted `Thread.start` with non-null identity and independent retire,
+join and stream-close errors. Fault probes mock child creation, signals, sockets
+and native thread startup; no real signals during injected startup faults.
+Partial thread startup controls cover relay, read CLI and publication CLI.
+Production operation waits stay eight seconds; join deadline remains two seconds.
+Cleanup must reap child, join every started thread and attempt every stream close
+while preserving each independent error. Repeat publication controls normally and
+with `-O`; run fresh trusted publication/read handoffs through corrected supervisors.
+
+Schedule help regression checks `URL [URL ...]` and complete ordered grant wording,
+plus unchanged create/show/cancel syntax. Original G1/G2 process assertions remain.
