@@ -385,3 +385,43 @@ still encounters independent grant refusal; combined binding bypass tests actual
 forbidden contact. Separate signed-save/order and post-sync permission/window
 bypasses require runtime kills. Independent adjudication remains mandatory; local
 nonzero result alone grants no equivalence waiver or completion verdict.
+
+
+## Deadline completion and matrix follow-up
+
+Signer deadline checked again when work returns. Controlled tests poll real
+pipe/parser at deadline-minus-one, advance paused monotonic clock inside same
+verified work poll, require timeout at deadline/after. Before-deadline control
+succeeds. Owner recovery stays consumed/failed, event null, attempts empty,
+repeat refused. No wall-time tolerance substitutes for these observations.
+
+Claim and signed-save fault matrices now inspect complete fresh-process stdout
+through EOF and exact diagnostics. Continuous accept guard spans owner refusal,
+restoration and recovery. Queued accepts checked; listener closes and refuses.
+Pre-rename claim faults retain scheduled eligibility: fresh wrong-ID grant refuses
+without claim; explicit cancel succeeds. Consumed snapshots refuse run/cancel
+without byte changes. Positive phase-order case retained.
+
+Controlled stop covers partially blocked real request write, ready valid reply,
+deadline/stop tie and stop becoming ready inside reply poll before publication.
+Real CLI partial-request timeout uses trusted test-host exec with 4096-byte pipe,
+legal unsigned draft, actual partial bytes, no appended terminal row, failed
+consumed recovery and no repeat/contact. Test host launches CLI only.
+
+Cleanup-owner fault cancels actual owned network task after operation retirement
+and shutdown request, before join. Actual cancelled JoinError observed. Bounded
+socket retirement and first/final peer refusal asserted. This is injected task
+cancellation, not naturally reproduced transport close error or shutdown timeout.
+Existing successful-result rewrite tests retain separate result-consumer scope.
+
+Default native tests retain concurrency. Shared test FD leases permit concurrent
+process starts; exclusive lease covers only last-listener drop and immediate
+refusal check. This excludes fork/exec inheritance window identified by separate
+diagnosis. Retained duplicate-listener positive still connects, then refuses after
+last duplicate drops. No close retry, settling delay or weaker assertion.
+
+Final-peer-only window/permission mutants bypass index2 checks only; earlier
+indices retain protection. Require explicit index2 refused contact. Signed-save
+mutant from first handoff demonstrates missing separate signed-save phase.
+Reservation commit still includes signed event; that mutant does not establish
+contact before any durable signed event. Earlier evidence remains preserved.

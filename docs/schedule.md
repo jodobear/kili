@@ -147,7 +147,7 @@ successful persistence. Inspect with show; never infer failure means safe retry.
 Trust scope remains caller-controlled private filesystem. No hostile same-UID,
 ancestor replacement, power-loss or cross-platform guarantee. Authorization check
 occurs immediately before starting each publication operation. No ongoing grant
-revocation service exists. Explicit retries, sign-later mode, background ownership
+revocation service exists. Explicit retries, background ownership
 and shared SDK scheduling remain future work. Host adapter adds no SDK API.
 
 
@@ -272,7 +272,8 @@ frames terminate without waiting for EOF. Valid response cannot dispatch before
 EOF. Request/reply caps each 131072 encoded wire bytes, including LF and trailing
 whitespace. Escaped equivalents can exceed cap. First excess byte terminates.
 One monotonic signer deadline covers request write, reply read and EOF. Deadline
-wins ready-response tie. Partial/failed request output suppresses terminal stdout
+wins ready-response tie. Finish-time check also rejects parsing/verification
+that crosses deadline during same work poll. Partial/failed request output suppresses terminal stdout
 record, preserving static stderr and durable evidence for fresh `show`.
 
 SDK verifies supplied signed event. All five original values, key and ID must
