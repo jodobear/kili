@@ -225,6 +225,9 @@ gets its own timeout plus existing two-second transport shutdown; output budget
 500 ms, diagnostics 50 ms. No filesystem-call real-time guarantee or power-loss
 claim. Linux owned-loopback verification only.
 
+See the [independent foreground host example](schedule-host.md) for caller-owned
+authorization and process restart checks.
+
 ## Deferred signature through private host pipes
 
 G4 adds explicit `--mode sign-later` to `create` and `run`. Existing signed-job
