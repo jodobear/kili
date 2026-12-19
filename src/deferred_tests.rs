@@ -98,7 +98,7 @@ async fn adapter_real_deadline_frames_eof_and_ready_tie() {
                 assert!(result.is_none());
                 tokio::time::advance(Duration::from_millis(500)).await;
                 assert_eq!(
-                    future.as_mut().now_or_never().unwrap().err(),
+                    ready_at_current_instant(future.as_mut()).await.err(),
                     Some("signer-timeout")
                 );
             }
@@ -174,7 +174,7 @@ async fn partial_request_case(stop_ready: bool) {
         tokio::time::advance(Duration::from_millis(1)).await;
     }
     assert_eq!(
-        future.as_mut().now_or_never().unwrap().err(),
+        ready_at_current_instant(future.as_mut()).await.err(),
         Some(if stop_ready {
             "interrupted"
         } else {
@@ -1510,7 +1510,7 @@ async fn adapter_ready_reply_stop_and_deadline_precedence() {
         tokio::time::advance(Duration::from_millis(elapsed)).await;
         flag.store(true, std::sync::atomic::Ordering::SeqCst);
         assert_eq!(
-            future.as_mut().now_or_never().unwrap().err(),
+            ready_at_current_instant(future.as_mut()).await.err(),
             Some(expected)
         );
     }
@@ -1557,7 +1557,7 @@ async fn owner_stop_during_ready_reply_poll_refuses_signed_save() {
         drop(reply);
         tokio::time::advance(Duration::from_millis(499)).await;
         assert_eq!(
-            future.as_mut().now_or_never().unwrap().err(),
+            ready_at_current_instant(future.as_mut()).await.err(),
             Some("interrupted")
         );
         drop(future);
