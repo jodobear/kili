@@ -1,9 +1,17 @@
 # Scheduled publication
 
-Linux CLI, private issue #8 G1/G2/G3/G4. Store verified pre-signed event, inspect after
-restart, cancel before attempt. Intent grants no execution permission. Explicit
-foreground `run` authorizes one ordered pass over every stored destination. No daemon,
-background executor, retries, keys or signing.
+Linux CLI, G1/G2/G3/G4. Store a verified pre-signed event or an unsigned intent
+with [`--mode sign-later`](#deferred-signature-through-private-host-pipes),
+inspect after restart, cancel before execution claim or attempt. Intent grants no
+execution permission. Explicit foreground `run` requires a fresh exact grant for
+one ordered pass over all 1..=8 stored loopback destinations. Sign-later requires
+independent host authorization and a verified signed response through private
+pipes. The CLI never holds signing keys, signs or launches a signer. No daemon,
+background executor, retries or resumed destination suffix.
+
+The following create example uses the default pre-signed mode. See
+[deferred signature](#deferred-signature-through-private-host-pipes) for unsigned
+input and the host pipe protocol.
 
 ```sh
 mkdir -m 700 jobs

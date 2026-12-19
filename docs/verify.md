@@ -59,10 +59,9 @@ may leave incomplete/missing records. Consumers must check process exit.
 | `verify` / `verify --jsonl` | SDK `Event` deserialization, shared strict seven-field policy, `VerifiedEvent::try_from` |
 
 Nak-style workflows still require this CLI's documented arguments and schemas.
-No drop-in compatibility claim for any nak version. This CLI requires bounded
-kind-1 author requests and explicit loopback destinations for network commands;
-JSONL reports verified evidence and uncertainty. Publication accepts pre-signed
-events only. Offline verification accepts original event objects only and returns
-indexed five-key records. No arbitrary filters, signing, scheduled sends, ambient
-relays or Internet destinations. See [finite](req.md), [live](live-req.md) and
-[publication](publish.md) contracts before adapting scripts.
+No drop-in compatibility claim for any nak version. Offline verification accepts
+original event objects only and returns indexed five-key records. It has no relay
+or signer access. `req` requires bounded kind-1 author filters; `publish` accepts
+pre-signed events only. Network commands require explicit loopback destinations.
+See [finite requests](req.md), [live requests](live-req.md), [publication](publish.md)
+and [Linux scheduling, including sign-later](schedule.md) before adapting scripts.

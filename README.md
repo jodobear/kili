@@ -22,6 +22,12 @@ public API map and compatibility scope.
 [Checks](docs/testing.md) covers process tests and downstream SDK replay.
 [Development rules](AGENTS.md).
 
-Linux [scheduled publication](docs/schedule.md): explicit create/show/cancel/run,
-verified pre-signed event, durable private storage. Intent grants no execution
-permission. Run requires fresh exact ID and sole-destination grant. No signing or retries.
+Linux [scheduled publication](docs/schedule.md) supports explicit create/show/cancel/run
+with durable private storage. Jobs contain a verified pre-signed event or an unsigned
+intent created with `--mode sign-later`. Stored intent grants no execution permission.
+Each run requires a fresh exact ID and complete ordered grant for 1 to 8 stored
+loopback destinations. Sign-later also requires the
+expected public key, fresh correlation and private host pipes. The host must
+independently authorize intent and destinations before supplying a signed response.
+Copying stored values into argv grants no permission. The CLI never signs or
+launches a signer. No daemon, retries or resumed destination suffix.
