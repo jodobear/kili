@@ -972,3 +972,170 @@ async fn cleanup_owner_cancelled_network_retires_and_refuses_final_success() {
         });
     }
 }
+
+async fn terminal_fresh(t: &Trial, mode: &str, expected_exit: i32) -> Value {
+    let mut cmd = tokio::process::Command::new(std::env::current_exe().unwrap());
+    cmd.args([
+        "--ignored",
+        "--exact",
+        "schedule::multi_tests::crash_child",
+        "--nocapture",
+    ])
+    .env("G3_TEST_JOB", &t.opts.job)
+    .env("G3_TEST_MODE", mode)
+    .stdin(std::process::Stdio::null())
+    .kill_on_drop(true);
+    let out = tokio::time::timeout(Duration::from_secs(3), cmd.guarded_output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(expected_exit));
+    assert!(out.stdout.ends_with(b"\n"));
+    let text = String::from_utf8(out.stdout).unwrap();
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        if line.starts_with('{') {
+            rows.push(serde_json::from_str::<Value>(line).unwrap());
+        } else {
+            assert!(
+                line.is_empty() || line == "running 1 test",
+                "unexpected child stdout: {line}"
+            );
+        }
+    }
+    assert_eq!(rows.len(), 1, "complete recovery stdout: {text}");
+    let row = rows.pop().unwrap();
+    assert_eq!(
+        out.stderr,
+        if mode == "show" {
+            Vec::new()
+        } else {
+            b"applecider-cli: schedule already-attempted\n".to_vec()
+        }
+    );
+    row
+}
+async fn terminal_no_contact<T>(
+    peers: &[std::sync::Arc<TcpListener>],
+    work: impl std::future::Future<Output = T>,
+) -> T {
+    tokio::time::timeout(Duration::from_secs(5),async {tokio::select!{biased;
+        _=async { futures::future::select_all(peers.iter().map(|p|Box::pin(p.accept()))).await } , if !peers.is_empty() => panic!("forbidden terminal-save suffix/recovery contact"),
+        value=work=>value,
+    }}).await.unwrap()
+}
+async fn terminal_save_case(index: usize, mode: &'static str) {
+    let t = Trial::new().await;
+    let mut execution = t.execution();
+    let clock = Rc::new(Cell::new(60));
+    let read_clock = clock.clone();
+    execution.clock = Some(Box::new(move || Ok(read_clock.get())));
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut tx = Some(tx);
+    let stop = async move {
+        let _ = rx.await;
+    }
+    .boxed()
+    .shared();
+    execution.stop = Some(stop.clone());
+    let reached = Rc::new(Cell::new(0));
+    let seen = reached.clone();
+    let path = t.opts.job.clone();
+    execution.checkpoint = Some(Box::new(move |stage| {
+        if stage == Stage::PeerCommit(index, true, CommitStage::DirectorySync) {
+            assert_eq!(clock.get(), 60);
+            assert!(!crate::publish::stopped(&stop));
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            seen.set(seen.get() + 1);
+            match mode {
+                "stop" => {
+                    tx.take().unwrap().send(()).unwrap();
+                    assert!(crate::publish::stopped(&stop));
+                }
+                "expiry" => clock.set(120),
+                "permission" => {
+                    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap()
+                }
+                "unchanged" => (),
+                _ => unreachable!(),
+            }
+        }
+        Ok(())
+    }));
+    let contacts = if mode == "unchanged" { 3 } else { index + 1 };
+    let result = terminal_no_contact(&t.peers[contacts..], async {
+        t.run(&mut execution, contacts).await
+    })
+    .await;
+    assert_eq!(reached.get(), 1);
+    fs::set_permissions(&t.opts.job, fs::Permissions::from_mode(0o700)).unwrap();
+    let outcomes = if mode == "unchanged" {
+        vec!["accepted"; 3]
+    } else {
+        partial(index, true, true)
+    };
+    t.snapshot(&outcomes);
+    let fixture: Value = serde_json::from_str(include_str!("../dev/publish.pinned.json")).unwrap();
+    let expected = json!({"type":"schedule","action":"show","state":"attempted","id":fixture["fixtures"][0]["id"],"due":60,"expires":120,"relays":t.opts.relays,"event":fixture["fixtures"][0],"attempts":t.opts.relays.iter().zip(&outcomes).map(|(relay,outcome)|json!({"relay":relay,"outcome":outcome,"message":if *outcome=="accepted"{json!("exact\\text\u{7f}\u{85}")}else{Value::Null}})).collect::<Vec<_>>(),"error":null});
+    let bytes = fs::read(t.opts.job.join("state.json")).unwrap();
+    terminal_no_contact(&t.peers, async {
+        assert_eq!(terminal_fresh(&t, "show", 0).await, expected);
+        for action in ["run", "cancel"] {
+            assert_eq!(
+                terminal_fresh(&t, action, 1).await,
+                json!({"type":"schedule","action":action,"error":"already-attempted"})
+            );
+            assert_eq!(fs::read(t.opts.job.join("state.json")).unwrap(), bytes);
+        }
+    })
+    .await;
+    for peer in &t.peers {
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), peer.accept())
+                .await
+                .is_err()
+        );
+    }
+    let addresses = t
+        .peers
+        .iter()
+        .map(|p| p.local_addr().unwrap())
+        .collect::<Vec<_>>();
+    crate::process_test::retire(|| {
+        drop(t);
+        for address in addresses {
+            assert!(
+                std::net::TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_err()
+            );
+        }
+    });
+    eprintln!(
+        "terminal-save index={index} mode={mode} outcomes={outcomes:?} observed_error={:?}",
+        result.as_ref().err()
+    );
+    if mode == "unchanged" {
+        assert!(result.is_ok());
+    } else {
+        assert_eq!(
+            result.err(),
+            Some(match mode {
+                "stop" => "interrupted",
+                "expiry" => "expired",
+                "permission" => "invalid-policy",
+                _ => unreachable!(),
+            }),
+            "terminal-save index={index} mode={mode}"
+        );
+    }
+}
+#[tokio::test]
+async fn terminal_save_transitions_all_indices() {
+    for index in 0..3 {
+        for mode in ["unchanged", "stop", "expiry", "permission"] {
+            terminal_save_case(index, mode).await;
+        }
+    }
+}

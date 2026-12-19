@@ -852,6 +852,8 @@ async fn dispatch_multi(
         if !result.shutdown_ok {
             return Err("storage-failed");
         }
+        // Successful save can cross revocation, including at the final peer.
+        revalidate(opts, &dir, &parent, &job)?;
         if result.interrupted {
             return Err("interrupted");
         }
