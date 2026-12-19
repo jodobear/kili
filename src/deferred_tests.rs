@@ -1425,7 +1425,26 @@ async fn owner_finish_same_poll_deadline_crossing_never_authorizes() {
             reply.write_all(&response()).await.unwrap();
             drop(reply);
             tokio::time::advance(Duration::from_millis(499)).await;
-            let result = future.as_mut().now_or_never();
+            // OS readiness may still be pending after advance yields. Drive
+            // pending polls at exactly the same instant, never past the boundary.
+            let before = Instant::now();
+            let mut result = None;
+            for _ in 0..1024 {
+                assert_eq!(
+                    Instant::now(),
+                    before,
+                    "clock moved while awaiting pipe readiness"
+                );
+                result = future.as_mut().now_or_never();
+                if reached.get() {
+                    break;
+                }
+                assert!(
+                    result.is_none(),
+                    "reply completed without verified finish hook"
+                );
+                tokio::task::yield_now().await;
+            }
             assert!(reached.get(), "real verified reply completed work poll");
             let stored = Job::read(&trial.opts.job).unwrap();
             assert!(
