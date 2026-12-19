@@ -25,9 +25,9 @@ public API map and compatibility scope.
 Linux [scheduled publication](docs/schedule.md) supports explicit create/show/cancel/run
 with durable private storage. Jobs contain a verified pre-signed event or an unsigned
 intent created with `--mode sign-later`. Stored intent grants no execution permission.
-Each run requires a fresh exact ID and complete
-ordered grant for 1..=8 stored loopback destinations. Sign-later also requires the
+Each run requires a fresh exact ID and complete ordered grant for 1 to 8 stored
+loopback destinations. Sign-later also requires the
 expected public key, fresh correlation and private host pipes. The host must
-independently authorize intent and destinations before supplying a signed response;
-copying stored values into argv grants no permission. The CLI never signs or
+independently authorize intent and destinations before supplying a signed response.
+Copying stored values into argv grants no permission. The CLI never signs or
 launches a signer. No daemon, retries or resumed destination suffix.
