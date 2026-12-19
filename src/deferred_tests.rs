@@ -1006,7 +1006,6 @@ async fn owner_actual_sigkill_claim_reply_signed_recovery_no_repeat() {
         let case_work = async {
             let (mut process, startup) =
                 child(&trial.opts.job, mode).guarded_spawn().await.unwrap();
-            let pid = process.id().unwrap();
             let mut stderr = tokio::io::BufReader::new(process.stderr.take().unwrap());
             let mut stdout = tokio::io::BufReader::new(process.stdout.take().unwrap());
             if mode != "claim" {
@@ -1045,14 +1044,7 @@ async fn owner_actual_sigkill_claim_reply_signed_recovery_no_repeat() {
                 .await
                 .unwrap();
             drop(startup);
-            assert!(
-                tokio::process::Command::new("kill")
-                    .args(["-KILL", &pid.to_string()])
-                    .guarded_status()
-                    .await
-                    .unwrap()
-                    .success()
-            );
+            process.start_kill().unwrap();
             let status = tokio::time::timeout(Duration::from_secs(3), process.wait())
                 .await
                 .unwrap()

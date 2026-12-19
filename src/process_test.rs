@@ -6,7 +6,7 @@ use std::{
     cell::Cell,
     future::Future,
     io,
-    process::{ExitStatus, Output, Stdio},
+    process::{Output, Stdio},
     time::Duration,
 };
 use tokio::{
@@ -62,7 +62,6 @@ type Startup = RwLockReadGuard<'static, ()>;
 pub(crate) trait GuardedSpawn {
     async fn guarded_spawn(&mut self) -> io::Result<(Child, Startup)>;
     async fn guarded_output(&mut self) -> io::Result<Output>;
-    async fn guarded_status(&mut self) -> io::Result<ExitStatus>;
 }
 
 async fn start<'a>(
@@ -88,10 +87,6 @@ impl GuardedSpawn for Command {
         })
         .await
         .map_err(|_| io::ErrorKind::TimedOut)?
-    }
-    async fn guarded_status(&mut self) -> io::Result<ExitStatus> {
-        let (mut child, _startup) = self.guarded_spawn().await?;
-        child.wait().await
     }
 }
 
@@ -169,23 +164,12 @@ async fn guarded_start_owner_probe() {
 }
 
 #[tokio::test]
-async fn guarded_output_and_status_use_same_start_owner() {
+async fn guarded_output_uses_same_start_owner() {
     let mut output = Command::new(std::env::current_exe().unwrap());
     output.arg("--list").kill_on_drop(true);
     let (result, observed) = probe_start(output.guarded_output()).await;
     assert!(result.unwrap().status.success());
     assert!(observed, "output start bypassed owner");
-    let mut status = Command::new(std::env::current_exe().unwrap());
-    status
-        .arg("--list")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    let (result, observed) = timeout(Duration::from_secs(3), probe_start(status.guarded_status()))
-        .await
-        .unwrap();
-    assert!(result.unwrap().success());
-    assert!(observed, "status start bypassed owner");
 }
 
 #[tokio::test]
