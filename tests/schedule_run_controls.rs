@@ -218,7 +218,11 @@ async fn accepted_with_failed_stdout_stays_durable_without_retry() {
 async fn sigint_after_receipt_saves_unknown_and_retires_transport() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let job = Job::new(&listener).await;
-    let child = command(&job.args()).spawn().unwrap();
+    // Ordinary publication timeout must outlast both shutdown assertions.
+    let mut args = job.args();
+    let timeout_index = args.iter().position(|arg| *arg == "--timeout-ms").unwrap();
+    args[timeout_index + 1] = "60000";
+    let child = command(&args).spawn().unwrap();
     let pid = child.id().unwrap();
     let peer = async {
         let (stream, _) = listener.accept().await.unwrap();
