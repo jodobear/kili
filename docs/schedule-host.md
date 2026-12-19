@@ -39,6 +39,12 @@ Without a callback, sign-later denies. The caller owns callback cancellation,
 external signer deadlines, identity and cleanup; signature verification remains
 in the CLI. An event fixture callback is suitable for local tests only.
 
+Preflight refusal reports `{"type":"host","error":"denied"}`. Once dispatch
+may have occurred, timeout, I/O or invalid terminal evidence reports
+`{"type":"host","error":"inspection-required"}`. This is uncertainty, never
+permission to resend. Inspect durable job evidence; missing host output also
+requires inspection.
+
 Each invocation reloads authority, checks `show` against it, and refuses jobs
 that are no longer scheduled. Grants come from policy, not the inspected job.
 Authority is reloaded immediately before dispatch. Sign-later additionally
@@ -70,3 +76,10 @@ policy, identity/draft/order mismatches, expiry and reload revocation before
 callback/response, crash after an observed request and no resend after uncertain
 signed delivery. Observed callback and relay contact counts distinguish denial
 from a silent process failure. No power-loss or public-network claim.
+
+The acceptance runner requires ordinary Python assertion semantics and refuses
+startup under `python3 -O`, before opening peers or workers. Worker cleanup owns
+its process group even when an assertion or timeout fails; peer errors remain
+visible during teardown. Positive checks require exact contact/delivery counts
+and destination order. Injected post-dispatch I/O, timeout and terminal failures
+must report inspection-required and cannot cause a restart to resend.

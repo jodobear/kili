@@ -19,6 +19,10 @@ class Denied(Exception):
     pass
 
 
+class InspectionRequired(Exception):
+    pass
+
+
 def unique(pairs):
     out = {}
     for key, value in pairs:
@@ -28,8 +32,12 @@ def unique(pairs):
     return out
 
 
+def nonfinite(_):
+    raise Denied('nonfinite number')
+
+
 def decode(raw):
-    return json.loads(raw, object_pairs_hook=unique, parse_constant=lambda _: (_ for _ in ()).throw(Denied('nonfinite number')))
+    return json.loads(raw, object_pairs_hook=unique, parse_constant=nonfinite)
 
 
 def policy(path):
@@ -104,7 +112,10 @@ async def start(cli, *args):
 
 async def retire(child):
     if child.returncode is None:
-        child.kill()
+        try:
+            child.kill()
+        except ProcessLookupError:
+            pass
     await child.wait()
 
 
@@ -123,6 +134,7 @@ async def execute(cli, job, authority, signer=None):
     No key or signer process is opened here. Missing callback denies sign-later.
     """
     child = None
+    dispatched = False
     try:
         async with asyncio.timeout(75):
             if Path(authority).resolve().is_relative_to(Path(job).resolve()):
@@ -137,7 +149,6 @@ async def execute(cli, job, authority, signer=None):
             if await child.wait() != 0 or extra:
                 raise Denied('show failed')
             matches(row, p)
-            recheck(authority, p)
             args = ['run', '--job', str(job), '--allow-id', p['id'], '--timeout-ms', '3000']
             token = secrets.token_hex(32)
             if p['mode'] == 'sign-later':
@@ -145,6 +156,8 @@ async def execute(cli, job, authority, signer=None):
                          '--correlation', token, '--signer-stdio', '--signer-timeout-ms', '5000']
             # Canonical stored default-port URLs need explicit ports for CLI input.
             args += [r.replace('127.0.0.1/', '127.0.0.1:80/').replace('[::1]/', '[::1]:80/') for r in p['relays']]
+            recheck(authority, p)
+            dispatched = True
             child = await start(cli, *args)
             if p['mode'] == 'sign-later':
                 request = await line(child, 131072)
@@ -154,21 +167,32 @@ async def execute(cli, job, authority, signer=None):
                     raise Denied('request differs from authority')
                 recheck(authority, p)
                 event = await signer(request)
-                recheck(authority, p)
                 reply = json.dumps({'type': 'sign-response', 'version': 1,
                     'correlation': token, 'status': 'signed', 'event': event}).encode() + b'\n'
                 if len(reply) > 131072:
                     raise Denied('response too large')
+                recheck(authority, p)
                 child.stdin.write(reply)
                 await child.stdin.drain()
             child.stdin.close()
             terminal = await line(child)
+            if not isinstance(terminal, dict) or terminal.get('type') != 'schedule' or terminal.get('action') != 'run':
+                raise ValueError('invalid terminal evidence')
             if await child.stdout.read(1):
                 raise Denied('extra child output')
             return await child.wait(), terminal
+    except Exception as error:
+        if dispatched:
+            raise InspectionRequired('dispatch may have occurred; inspect job, never retry') from error
+        raise
     finally:
         if child is not None:
-            await retire(child)
+            try:
+                await retire(child)
+            except Exception as error:
+                if dispatched:
+                    raise InspectionRequired('child cleanup uncertain; inspect job') from error
+                raise
 
 
 def main():
@@ -179,11 +203,12 @@ def main():
     args = parser.parse_args()
     try:
         code, row = asyncio.run(execute(args.cli.resolve(), args.job, args.policy))
-        print(json.dumps(row))
-        return code
+    except InspectionRequired:
+        code, row = 1, {'type': 'host', 'error': 'inspection-required'}
     except (Denied, OSError, ValueError, TypeError, KeyError, TimeoutError):
-        print('{"type":"host","error":"denied"}')
-        return 1
+        code, row = 1, {'type': 'host', 'error': 'denied'}
+    print(json.dumps(row))
+    return code
 
 
 if __name__ == '__main__':

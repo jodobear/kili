@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """Real CLI/host process acceptance on owned loopback peers. No signer or keys."""
+if not __debug__:
+    raise SystemExit('acceptance requires Python assertions; refusing optimized execution')
+
 import asyncio
 import base64
 import hashlib
@@ -7,6 +10,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import signal
 import socket
 import struct
 import subprocess
@@ -20,7 +24,7 @@ spec = importlib.util.spec_from_file_location('schedule_host', ROOT / 'examples/
 host = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(host)
 EVENT = json.loads((ROOT / 'dev/publish.pinned.json').read_text())['fixtures'][0]
-DRAFT = {k: EVENT[k] for k in host.DRAFT}
+DRAFT = {k: EVENT[k] for k in ('pubkey', 'created_at', 'kind', 'tags', 'content')}
 CLI = os.environ.get('CLI_UNDER_TEST')
 
 def dump(path, value):
@@ -37,6 +41,9 @@ def worker():
             p = json.loads(Path(policy).read_text())
             p['allow'] = False
             dump(Path(policy), p)
+        if row.get('action') == 'run' and behavior in ('terminal-io', 'terminal-timeout', 'terminal-invalid'):
+            error = {'terminal-io': OSError, 'terminal-timeout': TimeoutError, 'terminal-invalid': ValueError}[behavior]
+            raise error('injected post-dispatch evidence failure')
         return row
     host.line = observed_line
 
@@ -57,13 +64,17 @@ def worker():
         code, row = asyncio.run(host.execute(cli, job, policy, signed))
         print(json.dumps(row))
         return code
+    except host.InspectionRequired:
+        print('{"type":"host","error":"inspection-required"}')
+        return 1
     except (host.Denied, OSError, ValueError, TypeError, KeyError, TimeoutError):
         print('{"type":"host","error":"denied"}')
         return 1
 
 class Peer:
 
-    def __init__(self, ack=True):
+    def __init__(self, order, ack=True):
+        self.order = order
         self.sock = socket.socket()
         self.sock.bind(('127.0.0.1', 0))
         self.sock.listen()
@@ -121,12 +132,12 @@ class Peer:
                             event = json.loads(data)
                             assert event == ['EVENT', EVENT]
                             self.events.append(event[1])
+                            self.order.append(self.url)
                             if self.ack:
                                 reply = json.dumps(['OK', EVENT['id'], True, 'host fixture']).encode()
                                 conn.sendall(bytes([129, len(reply)]) + reply)
         except Exception as e:
-            if not self.stop.is_set():
-                self.errors.append(repr(e))
+            self.errors.append(repr(e))
 
     def close(self):
         self.stop.set()
@@ -141,10 +152,14 @@ class Acceptance(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         self.root.chmod(0o700)
-        self.peers = [Peer(), Peer()]
+        self.order = []
+        self.peers = []
         self.addCleanup(self.temp.cleanup)
-        for p in self.peers:
-            self.addCleanup(p.close)
+        for _ in range(2):
+            peer = Peer(self.order)
+            self.peers.append(peer)
+            self.addCleanup(peer.close)
+
 
     def create(self, mode):
         job = self.root / ('job-' + str(time.monotonic_ns()))
@@ -161,7 +176,16 @@ class Acceptance(unittest.TestCase):
 
     def launch(self, job, policy, behavior='ok'):
         marker = self.root / (job.name + '.callback')
-        return (subprocess.Popen([sys.executable, '-B', __file__, '--worker', CLI, str(job), str(policy), str(marker), behavior], stdout=subprocess.PIPE, stderr=subprocess.PIPE), marker)
+        p = subprocess.Popen([sys.executable, '-B', __file__, '--worker', CLI, str(job), str(policy), str(marker), behavior], stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        self.addCleanup(self.cleanup_worker, p)
+        return p, marker
+
+    def cleanup_worker(self, p):
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        p.communicate(timeout=8)
 
     def run_host(self, job, policy, behavior='ok'):
         p, marker = self.launch(job, policy, behavior)
@@ -169,12 +193,16 @@ class Acceptance(unittest.TestCase):
         return (p.returncode, json.loads(out), marker)
 
     def test_allowed_and_restart_no_repeat(self):
-        for mode in ('signed', 'sign-later'):
+        for index, mode in enumerate(('signed', 'sign-later'), 1):
             job, policy, _ = self.create(mode)
             code, row, marker = self.run_host(job, policy)
             self.assertEqual(code, 0, row)
             self.assertEqual([a['outcome'] for a in row['attempts']], ['accepted', 'accepted'])
             self.assertEqual(marker.exists(), mode == 'sign-later')
+            self.assertEqual([p.contacts for p in self.peers], [index, index])
+            self.assertEqual([len(p.events) for p in self.peers], [index, index])
+            self.assertEqual(self.order, [p.url for p in self.peers] * index)
+            self.assertEqual([a['relay'] for a in row['attempts']], [p.url for p in self.peers])
             before = (job / 'state.json').read_bytes()
             counts = [p.contacts for p in self.peers]
             code, row, _ = self.run_host(job, policy)
@@ -288,6 +316,27 @@ class Acceptance(unittest.TestCase):
         self.assertEqual((job / 'state.json').read_bytes(), before)
         self.assertEqual([peer.contacts for peer in self.peers], counts)
         self.assertFalse(marker.exists())
+
+    def test_post_dispatch_failure_requires_inspection_without_retry(self):
+        count = 0
+        for mode in ('signed', 'sign-later'):
+            for behavior in ('terminal-io', 'terminal-timeout', 'terminal-invalid'):
+                job, policy, _ = self.create(mode)
+                code, row, marker = self.run_host(job, policy, behavior)
+                count += 1
+                self.assertEqual((code, row), (1, {'type': 'host', 'error': 'inspection-required'}))
+                self.assertEqual([p.contacts for p in self.peers], [count, count])
+                self.assertEqual([len(p.events) for p in self.peers], [count, count])
+                before = (job / 'state.json').read_bytes()
+                code, row, _ = self.run_host(job, policy)
+                self.assertEqual(code, 1)
+                self.assertEqual((job / 'state.json').read_bytes(), before)
+                self.assertEqual([p.contacts for p in self.peers], [count, count])
+
+    def test_optimized_runner_refuses_startup(self):
+        out = subprocess.run([sys.executable, '-O', __file__], capture_output=True, timeout=3)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn(b'refusing optimized execution', out.stderr)
 
     def test_silent_signed_attempt_cannot_resend_on_regrant(self):
         for p in self.peers:
