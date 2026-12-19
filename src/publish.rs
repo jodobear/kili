@@ -102,12 +102,37 @@ pub(crate) fn stop_signal() -> Stop {
 pub(crate) fn stopped(stop: &Stop) -> bool {
     stop.clone().now_or_never().is_some()
 }
+#[derive(Default)]
+pub(crate) struct Cleanup {
+    #[cfg(test)]
+    pub abort_network: bool,
+    #[cfg(test)]
+    pub failed_join: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+}
 pub(crate) async fn attempt_with_stop(
     urls: &[String],
     timeout: u64,
     event: Event,
     before_contact: impl FnOnce() -> Result<(), Error>,
     stop: Stop,
+) -> Result<Publication, Error> {
+    attempt_with_cleanup(
+        urls,
+        timeout,
+        event,
+        before_contact,
+        stop,
+        Cleanup::default(),
+    )
+    .await
+}
+pub(crate) async fn attempt_with_cleanup(
+    urls: &[String],
+    timeout: u64,
+    event: Event,
+    before_contact: impl FnOnce() -> Result<(), Error>,
+    stop: Stop,
+    cleanup: Cleanup,
 ) -> Result<Publication, Error> {
     let connection = ConnectionConfig {
         websocket: WebSocketConfig {
@@ -159,7 +184,21 @@ pub(crate) async fn attempt_with_stop(
     })).await;
     // Every operation lease has retired before transport shutdown and output.
     pool.shutdown();
+    // Test fault cancels the real owned task. The same join/retirement path
+    // observes its actual JoinError; no successful result is rewritten.
+    #[cfg(test)]
+    if cleanup.abort_network {
+        network.abort();
+    }
+    #[cfg(not(test))]
+    let _ = cleanup;
     let shutdown = tokio::time::timeout(Duration::from_secs(2), &mut network).await;
+    #[cfg(test)]
+    if let (Some(observed), Ok(Err(error))) = (&cleanup.failed_join, &shutdown)
+        && error.is_cancelled()
+    {
+        observed.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
     let shutdown_ok = match shutdown {
         Ok(Ok(Ok(()))) => true,
         Ok(_) => false,

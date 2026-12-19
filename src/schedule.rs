@@ -622,6 +622,10 @@ type OptionsRevision = Box<dyn FnOnce(&mut Options)>;
 #[derive(Default)]
 struct Execution {
     #[cfg(test)]
+    cleanup_failure_at: Option<usize>,
+    #[cfg(test)]
+    cleanup_failed_join: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    #[cfg(test)]
     post_claim_options: Option<OptionsRevision>,
     partial_output: bool,
     #[cfg(test)]
@@ -789,7 +793,14 @@ async fn dispatch_multi(
         })?;
         execution.checkpoint(Stage::PeerDurable(index))?;
         let mut contact_error = None;
-        let result = crate::publish::attempt_with_stop(
+        #[cfg(not(test))]
+        let cleanup = crate::publish::Cleanup::default();
+        #[cfg(test)]
+        let cleanup = crate::publish::Cleanup {
+            abort_network: execution.cleanup_failure_at == Some(index),
+            failed_join: execution.cleanup_failed_join.clone(),
+        };
+        let result = crate::publish::attempt_with_cleanup(
             &job.relays[index..=index],
             opts.timeout,
             job.event.clone(),
@@ -806,6 +817,7 @@ async fn dispatch_multi(
                 })
             },
             stop.clone(),
+            cleanup,
         )
         .await
         .map_err(|_| {

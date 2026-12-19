@@ -116,12 +116,12 @@ impl Trial {
         })
         .await
         .unwrap();
-        for p in &self.peers[contacts..] {
+        for (at, p) in self.peers.iter().enumerate().skip(contacts) {
             assert!(
                 tokio::time::timeout(Duration::from_millis(10), p.accept())
                     .await
                     .is_err(),
-                "refused peer contacted"
+                "refused peer at index {at} contacted"
             );
         }
         result
@@ -893,4 +893,75 @@ async fn actual_shutdown_failure_final() {
 #[tokio::test]
 async fn actual_shutdown_failure_final_with_stop() {
     actual_shutdown_failure(2, true).await;
+}
+
+#[tokio::test]
+async fn cleanup_owner_cancelled_network_retires_and_refuses_final_success() {
+    use futures::{SinkExt, StreamExt};
+    for index in [0, 2] {
+        let t = Trial::new().await;
+        let mut execution = t.execution();
+        execution.cleanup_failure_at = Some(index);
+        let failed_join = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        execution.cleanup_failed_join = Some(failed_join.clone());
+        let peer_work = async {
+            for peer in &t.peers[..index] {
+                acknowledge(peer, || {}).await;
+            }
+            let (stream, _) = t.peers[index].accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let event = socket.next().await.unwrap().unwrap();
+            let wire: Value = serde_json::from_str(event.to_text().unwrap()).unwrap();
+            assert_eq!(wire[0], "EVENT");
+            socket
+                .send(tokio_tungstenite::tungstenite::Message::Text(
+                    json!(["OK", wire[1]["id"], true, "exact\\text\u{7f}\u{85}"])
+                        .to_string()
+                        .into(),
+                ))
+                .await
+                .unwrap();
+            // Cancellation drops the actual network driver. Observe terminal
+            // socket state rather than demand a graceful close frame.
+            let terminal = tokio::time::timeout(Duration::from_secs(2), socket.next())
+                .await
+                .unwrap();
+            assert!(
+                terminal.is_none()
+                    || terminal
+                        .as_ref()
+                        .is_some_and(|m| m.is_err() || m.as_ref().unwrap().is_close())
+            );
+        };
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(4), async {
+            tokio::join!(dispatch_with(&t.opts, &mut execution), peer_work)
+        })
+        .await
+        .unwrap();
+        assert!(
+            failed_join.load(std::sync::atomic::Ordering::SeqCst),
+            "real cancelled JoinError observed after retirement"
+        );
+        assert_eq!(result.err(), Some("storage-failed"));
+        t.snapshot(&partial(index, true, true));
+        for peer in &t.peers[index + 1..] {
+            assert!(
+                tokio::time::timeout(Duration::from_millis(10), peer.accept())
+                    .await
+                    .is_err()
+            );
+        }
+        let bytes = fs::read(t.opts.job.join("state.json")).unwrap();
+        assert_eq!(dispatch(&t.opts).await.err(), Some("already-attempted"));
+        assert_eq!(fs::read(t.opts.job.join("state.json")).unwrap(), bytes);
+        let addresses = t
+            .peers
+            .iter()
+            .map(|p| p.local_addr().unwrap())
+            .collect::<Vec<_>>();
+        drop(t);
+        for addr in addresses {
+            assert!(tokio::net::TcpStream::connect(addr).await.is_err());
+        }
+    }
 }
