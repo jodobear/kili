@@ -352,3 +352,7 @@ pub async fn execute(args: Vec<String>) -> i32 {
     }
     code
 }
+
+#[cfg(test)]
+#[path = "schedule_tests.rs"]
+mod tests;
