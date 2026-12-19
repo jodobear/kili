@@ -312,3 +312,9 @@ No placeholder signature persisted. Existing storage caps/atomic commits apply.
 Every read revalidates draft and any signed event. No power-loss, hostile
 same-UID/ancestor race, filesystem real-time or cross-platform guarantee.
 Specific hardware/NIP-46/extension signer integration remains untested.
+
+Successful per-peer outcome save can cross stop, expiry or permission revoke.
+Saved accepted ACK remains evidence. Owner checks private state after successful
+save and cleanup, including final destination, before reporting success. Late
+stop/expiry/policy refusal stops unstarted suffix; fresh invocation still refuses
+attempted/consumed job. Cleanup failure retains precedence over stop.

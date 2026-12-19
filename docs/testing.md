@@ -470,3 +470,43 @@ No sleep, retry, whole-test serialization or production option added.
 cargo test --locked --offline --test deferred_process
 cargo test --locked --offline --test deferred_process -- --test-threads=1
 ```
+
+## Successful terminal-save transitions
+
+`terminal_save_transitions_all_indices` defines independent persisted outcomes
+from frozen contract and G3 rules. Twelve rows, indices0/1/2 crossed with unchanged,
+stop, expiry and job-permission revoke. First change occurs inside successful
+`PeerCommit(index, true, DirectorySync)`, after rename and before actual directory
+sync. No earlier change or injected commit error. Accepted prefix/active ACK stays
+saved; suffix unstarted. Stop returns interrupted, expiry expired, private-policy
+revoke invalid-policy. Unchanged control completes all three accepted.
+
+Initial red reached final peer, saved all accepted ACKs, incorrectly returned
+success after permission revoke. Owner now revalidates private state after
+successful outcome save/cleanup, including final peer. Cleanup/storage refusal
+keeps precedence. Fresh show exact; fresh run/cancel already-attempted, bytes
+unchanged. Suffix and recovery use continuous accept guards; queued accepts and
+listener refusal checked. Checkpoint fault is controlled injection, not power-loss
+or naturally observed fsync error.
+
+```sh
+cargo test --locked --offline --bin applecider-cli terminal_save_transitions_all_indices -- --test-threads=1 --nocapture
+```
+
+Remaining owner hook paths now explicitly retire their listeners. Reply/save
+negative matrix keeps lifecycle guard through refusal, permission restoration,
+fresh show/run/cancel; positive delivery permits only existing authorized phase,
+then guarded recovery. Five actual SIGKILL phases retain signal9 and exact
+recovery expectations; trailing stdout/stderr drained through bounded EOF before
+fresh checks. Initial-executor race verifies complete remaining stdout, guarded
+fresh recovery and listener retirement. Phase-order positive, direct backward
+clock and parser-only helper also retire explicitly.
+
+Test pipe reads/EOF drains have local two-second bounds; fresh child output has
+existing three-second bound. Partial-request integration EOF drain also bounded.
+These limits do not preempt synchronous filesystem calls or replace external
+supervision. Parent owns external watchdog and abnormal child/process-group
+cleanup for owner executables. No new supervisor or production timeout flag.
+Retained executable paths/hashes, exact selections/counts/environment and separate
+watchdog handoff live with local evidence; normal `dev/check-g4` remains an
+in-process/local verification path, not proof of external abnormal retirement.
