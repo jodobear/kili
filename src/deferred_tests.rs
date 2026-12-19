@@ -84,7 +84,11 @@ async fn adapter_real_deadline_frames_eof_and_ready_tie() {
         .await;
         // Poll the real adapter explicitly. Never await a ready boundary and let
         // Tokio auto-advance past the observation.
-        let result = future.as_mut().now_or_never();
+        let result = if matches!(case, "before" | "tie" | "missing-lf-eof" | "empty-eof") {
+            Some(ready_at_current_instant(future.as_mut()).await)
+        } else {
+            future.as_mut().now_or_never()
+        };
         match case {
             "before" => assert_eq!(result.unwrap().unwrap().id, event.id),
             "tie" => assert_eq!(result.unwrap().err(), Some("signer-timeout")),
@@ -1215,9 +1219,7 @@ async fn adapter_invalid_complete_frame_terminal_before_eof() {
         let future=pipes.exchange(b"request\n",&grant,&event,quiet_stop(),&mut partial);tokio::pin!(future);
         assert!(future.as_mut().now_or_never().is_none());
         let mut buf=[0;8];pipe_io(request.read_exact(&mut buf)).await.unwrap();reply.write_all(&bytes).await.unwrap();
-        let mut result=None;
-        for _ in 0..10 {tokio::task::yield_now().await;result=future.as_mut().now_or_never();if result.is_some(){break;}}
-        assert_eq!(result.expect("invalid first input must finish while peer remains open").err(),Some("invalid-signer-response"));
+        assert_eq!(ready_at_current_instant(future.as_mut()).await.err(),Some("invalid-signer-response"));
     }
 }
 
@@ -1385,12 +1387,7 @@ async fn adapter_finish_same_poll_before_deadline_succeeds() {
     drop(reply);
     tokio::time::advance(Duration::from_millis(499)).await;
     assert_eq!(
-        future
-            .as_mut()
-            .now_or_never()
-            .expect("ready real reply")
-            .unwrap()
-            .id,
+        ready_at_current_instant(future.as_mut()).await.unwrap().id,
         event.id
     );
 }
@@ -1599,4 +1596,24 @@ async fn pipe_io<T>(
     tokio::time::timeout(Duration::from_secs(2), read)
         .await
         .expect("owned pipe read deadline")
+}
+
+// Kernel data/EOF need an asynchronous readiness notification. Keep controlled
+// time fixed while driving pending polls; never move past the tested boundary.
+async fn ready_at_current_instant<F: std::future::Future>(
+    mut future: std::pin::Pin<&mut F>,
+) -> F::Output {
+    let instant = Instant::now();
+    for _ in 0..1024 {
+        assert_eq!(
+            Instant::now(),
+            instant,
+            "clock moved while awaiting pipe readiness"
+        );
+        if let Some(result) = future.as_mut().now_or_never() {
+            return result;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("owned pipe work did not become ready at controlled instant");
 }
