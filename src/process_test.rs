@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
+    net::TcpListener,
     process::{Child, Command},
     sync::{RwLock, RwLockReadGuard},
     time::timeout,
@@ -17,10 +18,43 @@ use tokio::{
 
 static DESCRIPTORS: RwLock<()> = RwLock::const_new(());
 
-pub(crate) async fn retire<T>(close_and_check: impl FnOnce() -> T) -> T {
-    let _lease = DESCRIPTORS.write().await;
+async fn exclusive() -> tokio::sync::RwLockWriteGuard<'static, ()> {
+    let lease = DESCRIPTORS.write().await;
     observe(Phase::Retire);
+    lease
+}
+
+pub(crate) async fn retire<T>(close_and_check: impl FnOnce() -> T) -> T {
+    let _lease = exclusive().await;
     close_and_check()
+}
+
+pub(crate) async fn retire_peers(peers: Vec<TcpListener>) {
+    let _lease = tokio::select! {
+        biased;
+        (_, index, _) = futures::future::select_all(peers.iter().map(|p| Box::pin(p.accept()))) =>
+            panic!("queued late contact at peer {index}"),
+        lease = exclusive() => lease,
+    };
+    for peer in peers {
+        close_peer(peer);
+    }
+}
+
+fn close_peer(peer: TcpListener) {
+    // The kernel can queue a connection before Tokio reports readiness.
+    // Check the nonblocking socket directly, then close without yielding.
+    let peer = peer.into_std().unwrap();
+    let addr = peer.local_addr().unwrap();
+    match peer.accept() {
+        Ok(_) => panic!("queued late contact at {addr}"),
+        Err(error) => assert_eq!(error.kind(), io::ErrorKind::WouldBlock, "{addr}: {error}"),
+    }
+    drop(peer);
+    assert!(
+        std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err(),
+        "listener survived teardown at {addr}"
+    );
 }
 
 type Startup = RwLockReadGuard<'static, ()>;
@@ -45,9 +79,15 @@ impl GuardedSpawn for Command {
         start(self, &DESCRIPTORS).await
     }
     async fn guarded_output(&mut self) -> io::Result<Output> {
-        self.stdout(Stdio::piped()).stderr(Stdio::piped());
-        let (child, _startup) = self.guarded_spawn().await?;
-        child.wait_with_output().await
+        self.stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        timeout(Duration::from_secs(3), async {
+            let (child, _startup) = self.guarded_spawn().await?;
+            child.wait_with_output().await
+        })
+        .await
+        .map_err(|_| io::ErrorKind::TimedOut)?
     }
     async fn guarded_status(&mut self) -> io::Result<ExitStatus> {
         let (mut child, _startup) = self.guarded_spawn().await?;
@@ -132,9 +172,7 @@ async fn guarded_start_owner_probe() {
 async fn guarded_output_and_status_use_same_start_owner() {
     let mut output = Command::new(std::env::current_exe().unwrap());
     output.arg("--list").kill_on_drop(true);
-    let (result, observed) = timeout(Duration::from_secs(3), probe_start(output.guarded_output()))
-        .await
-        .unwrap();
+    let (result, observed) = probe_start(output.guarded_output()).await;
     assert!(result.unwrap().status.success());
     assert!(observed, "output start bypassed owner");
     let mut status = Command::new(std::env::current_exe().unwrap());
@@ -208,4 +246,97 @@ async fn concurrent_starts_each_hold_retirement_until_exit() {
     })
     .await
     .unwrap();
+}
+
+// Poll retirement with a startup lease held. Contact must be reported even
+// if the lease stays held until the test deadline.
+pub(crate) async fn contact_while_queued(
+    addr: std::net::SocketAddr,
+    work: impl Future<Output = ()>,
+) {
+    use futures::FutureExt;
+    let _startup = DESCRIPTORS.read().await;
+    let mut work = std::pin::pin!(work);
+    tokio::time::pause();
+    assert!(work.as_mut().now_or_never().is_none());
+    // Let the deferred trial's 10 ms quiet check finish.
+    tokio::time::advance(Duration::from_millis(11)).await;
+    assert!(work.as_mut().now_or_never().is_none());
+    assert!(DESCRIPTORS.try_read().is_err(), "retirement never queued");
+    tokio::time::resume();
+    let _contact = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(1)).unwrap();
+    timeout(Duration::from_secs(3), work)
+        .await
+        .expect("missed contact during retirement");
+}
+
+#[tokio::test]
+async fn guarded_output_bounds_stalled_recovery() {
+    let mut cmd = Command::new("python3");
+    cmd.args(["-B", "-c", "import signal; signal.pause()"])
+        .kill_on_drop(true);
+    // Freeze only after spawn, so unrelated starts cannot consume the
+    // virtual deadline and this stalled child cannot block other tests.
+    let mut output = std::pin::pin!(cmd.guarded_output());
+    let started = std::future::poll_fn(|cx| {
+        assert!(output.as_mut().poll(cx).is_pending());
+        if PROBE.with(Cell::get) == Some(Phase::Start) {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    });
+    timeout(
+        Duration::from_secs(3),
+        PROBE.scope(Cell::new(None), started),
+    )
+    .await
+    .expect("recovery child never started");
+    tokio::time::pause();
+    let err = timeout(Duration::from_secs(4), output)
+        .await
+        .expect("unbounded recovery")
+        .unwrap_err();
+    tokio::time::resume();
+    assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    timeout(Duration::from_secs(3), retire(|| ()))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[should_panic(expected = "queued late contact")]
+async fn exclusive_close_checks_kernel_backlog_without_reactor_turn() {
+    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    retire(|| {
+        let _contact = std::net::TcpStream::connect_timeout(
+            &peer.local_addr().unwrap(),
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        close_peer(peer);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[should_panic(expected = "listener survived teardown")]
+async fn retirement_rejects_retained_listener() {
+    let peer = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    peer.set_nonblocking(true).unwrap();
+    let _retained = peer.try_clone().unwrap();
+    retire_peers(vec![TcpListener::from_std(peer).unwrap()]).await;
+}
+
+#[tokio::test]
+async fn quiet_peer_retires_after_startup() {
+    use futures::FutureExt;
+    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = peer.local_addr().unwrap();
+    let startup = DESCRIPTORS.read().await;
+    let mut work = std::pin::pin!(retire_peers(vec![peer]));
+    assert!(work.as_mut().now_or_never().is_none());
+    drop(startup);
+    timeout(Duration::from_secs(3), work).await.unwrap();
+    assert!(std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err());
 }

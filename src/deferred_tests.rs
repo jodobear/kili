@@ -969,15 +969,7 @@ async fn retire_trial(trial: Trial) {
             .is_err(),
         "queued late contact"
     );
-    let addr = trial.peer.local_addr().unwrap();
-    crate::process_test::retire(|| {
-        drop(trial);
-        assert!(
-            std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err(),
-            "listener survived teardown"
-        );
-    })
-    .await;
+    crate::process_test::retire_peers(vec![trial.peer]).await;
 }
 async fn fault_recovery(trial: &Trial) {
     let expected = Job::read(&trial.opts.job).unwrap();
@@ -1722,7 +1714,8 @@ async fn protocol_eof_rejects_retained_writer() {
 
 #[tokio::test]
 async fn creation_lock_refusal_and_claim_fault_have_distinct_stages() {
-    let trial = Trial::new().await;
+    let (trial, observed) = crate::process_test::probe_retirement(Trial::new()).await;
+    assert!(observed, "creation skipped job close wait");
     let lock = private_dir(&trial.opts.job).unwrap();
     lock.try_lock().unwrap();
     let retained = lock.try_clone().unwrap();
@@ -1753,9 +1746,15 @@ async fn creation_lock_refusal_and_claim_fault_have_distinct_stages() {
             } else {
                 Stage::SignClaimCommit(CommitStage::Write)
             };
-            dispatch_signer(&trial.opts, execution, stage, Some("storage-failed"))
-                .await
-                .unwrap_err();
+            let (result, observed) = crate::process_test::probe_retirement(dispatch_signer(
+                &trial.opts,
+                execution,
+                stage,
+                Some("storage-failed"),
+            ))
+            .await;
+            result.unwrap_err();
+            assert!(observed, "signer dispatch skipped job close wait");
             assert_eq!(reached.get(), !held);
             let mut bytes = Vec::new();
             assert_eq!(drain_pipe(&mut request, &mut bytes).await.unwrap(), 0);
@@ -1768,4 +1767,15 @@ async fn creation_lock_refusal_and_claim_fault_have_distinct_stages() {
     })
     .await;
     retire_trial(trial).await;
+}
+
+#[tokio::test]
+#[should_panic(expected = "queued late contact")]
+async fn trial_detects_contact_while_retirement_queued() {
+    let trial = Trial::new().await;
+    crate::process_test::contact_while_queued(
+        trial.peer.local_addr().unwrap(),
+        retire_trial(trial),
+    )
+    .await;
 }

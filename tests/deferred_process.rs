@@ -379,12 +379,7 @@ async fn partial_request_timeout_closes_stdout_without_terminal_append() {
 }
 
 async fn retire_peer(peer: TcpListener) {
-    let addr = peer.local_addr().unwrap();
-    process_test::retire(|| {
-        drop(peer);
-        assert!(std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err());
-    })
-    .await;
+    process_test::retire_peers(vec![peer]).await;
 }
 #[tokio::test]
 async fn integration_start_and_listener_retirement_use_shared_owner() {
@@ -411,4 +406,11 @@ async fn bounded_read<T>(
     tokio::time::timeout(Duration::from_secs(2), read)
         .await
         .expect("owned output read deadline")
+}
+
+#[tokio::test]
+#[should_panic(expected = "queued late contact")]
+async fn integration_detects_contact_while_retirement_queued() {
+    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    process_test::contact_while_queued(peer.local_addr().unwrap(), retire_peer(peer)).await;
 }

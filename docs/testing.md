@@ -449,11 +449,17 @@ Existing successful-result rewrite tests retain separate result-consumer scope.
 
 Binary tests and `deferred_process` each coordinate child starts with an async
 read/write lock. Concurrent starts hold shared leases through child output or
-exit. Spawn return alone left a listener reachable in parallel tests. The
-exclusive lease covers listener drop and immediate refusal, or waits for
-overlapping starts after a job directory closes. Release each startup lease
-before requesting another lease. Both race children reach their own barriers
-before either receives permission to run.
+exit. Spawn return alone left a listener reachable in parallel tests.
+Release each startup lease before requesting another lease. Both race
+children reach their own barriers before either receives permission to run.
+`guarded_output` bounds recovery startup and output together at three seconds.
+Timeout drops the child with kill-on-drop enabled.
+
+Deferred, multi-peer and integration tests watch for contact while waiting
+for exclusive retirement. Under that lease, check each nonblocking socket
+for queued connections, close it and require immediate refusal. Held-start
+controls cover late contact and quiet retirement. Scoped probes check the
+exclusive wait after job creation and before redispatch.
 
 Signer tests check the dispatch result and injected stage before waiting for
 host EOF. Lock refusal and claim failure can both return `storage-failed`.
