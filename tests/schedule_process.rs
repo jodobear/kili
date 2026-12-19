@@ -659,3 +659,68 @@ async fn failed_stdout_never_reports_success() {
     .expect("failed output deadline");
     show(&job, "scheduled", &event, 0, 1, &[URL]).await;
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn sigint_before_eof_leaves_no_job() {
+    let scratch = Scratch::new();
+    let job = scratch.job();
+    let mut child = command(&[
+        "schedule",
+        "create",
+        "--job",
+        &job,
+        "--due",
+        "0",
+        "--expires",
+        "1",
+        URL,
+    ])
+    .spawn()
+    .unwrap();
+    let mut writer = child.stdin.take().unwrap();
+    writer
+        .write_all(event().to_string().as_bytes())
+        .await
+        .unwrap();
+    writer.flush().await.unwrap();
+    let pid = child.id().unwrap();
+    // Observe installed SIGINT handler, never infer readiness from elapsed sleep.
+    timeout(Duration::from_secs(3), async {
+        loop {
+            let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+            let caught = status
+                .lines()
+                .find_map(|line| line.strip_prefix("SigCgt:\t"))
+                .unwrap();
+            if u64::from_str_radix(caught.trim(), 16).unwrap() & 2 != 0 {
+                break;
+            }
+            assert!(child.try_wait().unwrap().is_none());
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!PathBuf::from(&job).exists());
+    assert!(
+        std::process::Command::new("kill")
+            .args(["-INT", &pid.to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let out = timeout(Duration::from_secs(2), child.wait_with_output())
+        .await
+        .expect("SIGINT must exit with stdin held open")
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+        json!({"type":"schedule", "action":"create", "error":"storage-failed"})
+    );
+    assert_eq!(out.stderr, b"applecider-cli: schedule storage-failed\n");
+    assert!(!PathBuf::from(&job).exists());
+    assert_eq!(fs::read_dir(&scratch.0).unwrap().count(), 0);
+    drop(writer);
+}

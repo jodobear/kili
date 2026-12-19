@@ -61,7 +61,32 @@ pub async fn execute(args: args::Args) -> i32 {
     }
 }
 
+pub(crate) struct Publication {
+    pub reports: Vec<(&'static str, Option<String>)>,
+    pub shutdown_ok: bool,
+}
+
 async fn run(args: args::Args, event: Event) -> Result<bool, Error> {
+    let result = attempt(&args.urls, args.timeout, event.clone(), || Ok(())).await?;
+    let mut clean = result.shutdown_ok;
+    for (url, (outcome, message)) in args.urls.iter().zip(result.reports) {
+        clean &= outcome == "accepted";
+        crate::live::write(json!({"type":"publish", "relay":url, "id":event.id, "outcome":outcome, "message":message})).await?;
+    }
+    if !result.shutdown_ok {
+        return Err("publication transport shutdown failed".into());
+    }
+    Ok(clean)
+}
+
+// Inert setup, final host authorization, then exactly one activation per relay.
+// Both callers share cancellation, correlation, outcome and teardown ownership.
+pub(crate) async fn attempt(
+    urls: &[String],
+    timeout: u64,
+    event: Event,
+    before_contact: impl FnOnce() -> Result<(), Error>,
+) -> Result<Publication, Error> {
     let connection = ConnectionConfig {
         websocket: WebSocketConfig {
             max_message_size: 65536,
@@ -75,22 +100,29 @@ async fn run(args: args::Args, event: Event) -> Result<bool, Error> {
         WebSocketRelayFactory,
         PoolConfig::default().with_connection_config(connection),
     )?;
-    let relays = args
-        .urls
+    let relays = urls
         .iter()
         .map(|url| pool.relay(url))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut network = tokio::spawn(network);
     let stop = async {
         let _ = tokio::signal::ctrl_c().await;
     }
     .boxed()
     .shared();
+    // Poll once to install the signal handler before synchronous host persistence.
+    if stop.clone().now_or_never().is_some() {
+        return Err("publication interrupted".into());
+    }
+    before_contact()?;
+    if stop.clone().now_or_never().is_some() {
+        return Err("publication interrupted".into());
+    }
+    let mut network = tokio::spawn(network);
     let reports = join_all(relays.iter().map(|relay| {
         let event = event.clone();
         let stop = stop.clone();
         async move {
-            let mut operation = relay.publish_with_timeout(event, Duration::from_millis(args.timeout)).activate();
+            let mut operation = relay.publish_with_timeout(event, Duration::from_millis(timeout)).activate();
             tokio::select! {
                 reply = operation.next() => match reply {
                     Some(Ok(ack)) => (if ack.accepted { "accepted" } else { "rejected" }, Some(ack.message)),
@@ -120,13 +152,8 @@ async fn run(args: args::Args, event: Event) -> Result<bool, Error> {
             false
         }
     };
-    let mut clean = shutdown_ok;
-    for (url, (outcome, message)) in args.urls.iter().zip(reports) {
-        clean &= outcome == "accepted";
-        crate::live::write(json!({"type":"publish", "relay":url, "id":event.id, "outcome":outcome, "message":message})).await?;
-    }
-    if !shutdown_ok {
-        return Err("publication transport shutdown failed".into());
-    }
-    Ok(clean)
+    Ok(Publication {
+        reports,
+        shutdown_ok,
+    })
 }

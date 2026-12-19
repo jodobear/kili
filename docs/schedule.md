@@ -1,8 +1,9 @@
-# Offline schedule intent
+# Scheduled publication
 
-Linux CLI, private issue #8 first delivery. Store one verified pre-signed event,
-inspect it after restart, cancel it durably. Intent grants no execution permission.
-No executor, daemon, relay contact, dispatch, retries, keys or signing.
+Linux CLI, private issue #8 G1/G2. Store verified pre-signed event, inspect after
+restart, cancel before attempt. Intent grants no execution permission. Explicit
+foreground `run` authorizes one attempt at one stored destination. No daemon,
+background executor, retries, keys or signing.
 
 ```sh
 mkdir -m 700 jobs
@@ -13,7 +14,7 @@ applecider-cli schedule cancel --job jobs/note
 
 Supply each required option once. `create` requires explicit ASCII decimal u64
 Unix seconds, `expires > due`. Leading zeroes accepted. Intended future execution
-window is `due <= now < expires`; this delivery stores bounds only. Past windows
+window is `due <= now < expires`. Run checks current wall time. Past windows
 remain inspectable. `show` and `cancel` accept only `--job PATH`.
 
 Create consumes one complete event through EOF, including whitespace. Input and
@@ -37,7 +38,7 @@ Every scored command emits one LF-terminated JSON object. Create/cancel success:
 ```
 
 Show success adds `due`, `expires`, `relays` and `event`. Only explicit show prints
-event content. Cancel remains idempotent; cancelled jobs retain original event and
+event content. Cancel remains idempotent before attempt; cancelled jobs retain original event and
 policy. Create never replaces an occupied path, even empty dirs or cancelled jobs.
 
 Errors contain only `type`, `action`, static `error`. Exit 2 for
@@ -68,7 +69,7 @@ directory inode owns nonblocking exclusive lock throughout state read/modify/wri
 No lock file exists to unlink or recreate. Contender returns `storage-failed`;
 caller may inspect again after owner exits. Kernel releases lock on process exit.
 
-State is bounded to 524288 bytes. Versioned six-element JSON array stores version,
+State bounded to 524288 bytes. G1 six-element JSON array stores version,
 due, expires, ordered relays, explicit state and strict event JSON string. Array
 envelope avoids duplicate member ambiguity; every read revalidates policy and
 signed event. Missing, malformed, unknown-version or nonregular state fails closed.
@@ -91,6 +92,61 @@ next action; never blindly retry create. Invalid/corrupt jobs require operator
 investigation, not default-state recovery. Permission or sync failure never grants
 execution authority.
 
-Later delivery must define executor authorization, exclusive dispatch, fresh
-cancellation/deadline checks, durable attempts, process death, mixed outcomes and
-unknown/retry policy. None implemented or tested here.
+## One explicit foreground attempt
+
+```sh
+applecider-cli schedule run --job jobs/note --allow-id VERIFIED_ID --timeout-ms 3000 ws://127.0.0.1:17777/
+```
+
+Each option required exactly once. Timeout ASCII decimal 1..=60000 ms. URL uses
+publication policy and must canonicalize to sole stored URL. Grant ID must match
+verified event ID exactly. Missing grant/URL returns `invalid-arguments`, exit 2.
+Wrong ID/destination returns `permission-denied`, exit 2. Multi-destination stored
+jobs return `invalid-policy`, exit 2, before partial dispatch. No ambient grant.
+
+Under nonblocking exclusive directory lock, run revalidates stored event, state,
+permissions and current wall clock. Before due returns `not-due`; at/after expiry
+returns `expired`; cancelled returns `cancelled`. Each exits 1 without contact or
+state change. No waiting for due, grace window or timestamp rewrite.
+
+Before starting network driver, run durably commits attempted state with outcome
+`unknown`, message null. G2 uses version 2, same six fields plus seventh element
+`[outcome,message]`. Untouched G1 schema unchanged. After sync, run rechecks private
+parent/job/state, directory identities, exact state and time before contact.
+Expiry/revocation during sync refuses contact; conservative unknown remains.
+One directory lock spans selection, durable start, publication and terminal commit.
+Show/cancel/run contenders return `storage-failed` immediately.
+
+Publication reuses public pooled `publish_with_timeout` owner. Exact signed EVENT,
+matching ACK, publication limits, cancellation, deadlines and bounded teardown
+remain shared with `publish`. HTTP 403 before admission proves `unsent`; lost ACK,
+silent peer or cancellation yields `unknown`. Accepted/rejected ACK text preserved
+exactly. No outcome permits another attempt, including unsent.
+
+Run writes exactly one JSONL row after durable terminal commit and cleanup:
+
+```json
+{"type":"schedule","action":"run","state":"attempted","id":"VERIFIED_ID","relay":"EXACT_CANONICAL_URL","outcome":"accepted","message":"ACK_TEXT","error":null}
+```
+
+Exit 0 requires acceptance, persistence, output and cleanup. Other outcomes or
+operational failure exit 1. Show retains original signed fields/policy, changes
+state to `attempted`, adds only `attempt`:
+
+```json
+{"attempt":{"relay":"EXACT_CANONICAL_URL","outcome":"unknown","message":null}}
+```
+
+Rerun returns `already-attempted`, exit 1. Cancel also returns `already-attempted`,
+exit 1, preserving evidence. Neither action repairs or replaces prior outcome.
+Crash before contact or after ACK but before result commit leaves unknown after
+restart. Fresh exact grant cannot resend. Terminal temp-write failure leaves prior
+unknown; failures after rename may expose terminal state. Output failure can follow
+successful persistence. Inspect with show; never infer failure means safe retry.
+
+Trust scope remains caller-controlled private filesystem. No hostile same-UID,
+ancestor replacement, power-loss or cross-platform guarantee. Authorization check
+occurs immediately before starting one publication operation. No ongoing grant
+revocation service exists. Later slices must define multi-destination execution,
+explicit retry policy, sign-later mode and background ownership. SDK scheduling
+coordination remains future shared-product work; G2 host adapter adds no SDK API.

@@ -1,4 +1,4 @@
-//! Offline intent only. Linux, trusted private parent, no dispatch authority.
+//! Linux private schedule storage and explicit single-destination execution.
 use applecider::{Event, VerifiedEvent, relay::ClientMessage};
 use serde_json::{Value, json};
 use std::{
@@ -22,6 +22,8 @@ struct Options {
     due: u64,
     expires: u64,
     relays: Vec<String>,
+    allow_id: Option<String>,
+    timeout: u64,
 }
 fn decimal(s: &str) -> Result<u64> {
     if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
@@ -52,10 +54,11 @@ fn destinations(urls: &[String], stored: bool) -> Result<Vec<String>> {
 }
 fn options(args: &[String]) -> Result<Options> {
     let action = args.first().ok_or("invalid-arguments")?;
-    if !matches!(action.as_str(), "create" | "show" | "cancel") {
+    if !matches!(action.as_str(), "create" | "show" | "cancel" | "run") {
         return Err("invalid-arguments");
     }
     let (mut job, mut due, mut expires) = (None, None, None);
+    let (mut allow_id, mut timeout) = (None, None);
     let mut urls = Vec::new();
     let mut iter = args.iter().skip(1);
     while let Some(arg) = iter.next() {
@@ -63,6 +66,8 @@ fn options(args: &[String]) -> Result<Options> {
             "--job" => Some(&mut job),
             "--due" if action == "create" => Some(&mut due),
             "--expires" if action == "create" => Some(&mut expires),
+            "--allow-id" if action == "run" => Some(&mut allow_id),
+            "--timeout-ms" if action == "run" => Some(&mut timeout),
             _ => None,
         };
         if let Some(slot) = slot {
@@ -70,7 +75,7 @@ fn options(args: &[String]) -> Result<Options> {
                 return Err("invalid-arguments");
             }
             *slot = Some(iter.next().ok_or("invalid-arguments")?.as_str());
-        } else if arg.starts_with('-') || action != "create" {
+        } else if arg.starts_with('-') || !matches!(action.as_str(), "create" | "run") {
             return Err("invalid-arguments");
         } else {
             urls.push(arg.clone());
@@ -101,12 +106,34 @@ fn options(args: &[String]) -> Result<Options> {
     } else {
         (0, 0, Vec::new())
     };
+    let timeout = if action == "run" {
+        if urls.is_empty() {
+            return Err("invalid-arguments");
+        }
+        let n = decimal(timeout.ok_or("invalid-arguments")?)?;
+        if n == 0 || n > 60000 || urls.len() != 1 {
+            return Err("invalid-policy");
+        }
+        n
+    } else {
+        0
+    };
+    let relays = if action == "run" {
+        destinations(&urls, false)?
+    } else {
+        relays
+    };
+    if action == "run" && allow_id.is_none() {
+        return Err("invalid-arguments");
+    }
     Ok(Options {
         action: action.clone(),
         job,
         due,
         expires,
         relays,
+        allow_id: allow_id.map(str::to_owned),
+        timeout,
     })
 }
 fn checked_event(bytes: &[u8]) -> Result<Event> {
@@ -147,16 +174,35 @@ async fn input() -> Result<Event> {
 
 // Array envelope avoids ambiguous duplicate JSON member names. Event remains a
 // strict JSON string, reparsed by the same seven-field parser on every read.
+#[derive(Clone, PartialEq)]
+struct Attempt {
+    outcome: String,
+    message: Option<String>,
+}
+#[derive(Clone)]
 struct Job {
     due: u64,
     expires: u64,
     relays: Vec<String>,
     state: String,
     event: Event,
+    attempt: Option<Attempt>,
 }
 impl Job {
     fn bytes(&self) -> Result<Vec<u8>> {
         let event = serde_json::to_string(&self.event).map_err(|_| "storage-failed")?;
+        if let Some(attempt) = &self.attempt {
+            return serde_json::to_vec(&(
+                2u8,
+                self.due,
+                self.expires,
+                &self.relays,
+                &self.state,
+                event,
+                (&attempt.outcome, &attempt.message),
+            ))
+            .map_err(|_| "storage-failed");
+        }
         serde_json::to_vec(&(
             1u8,
             self.due,
@@ -185,6 +231,27 @@ impl Job {
         if bytes.len() as u64 > STORED_LIMIT {
             return Err("invalid-job");
         }
+        let value: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid-job")?;
+        let array = value.as_array().ok_or("invalid-job")?;
+        let attempt = if array.len() == 7 && array[0] == 2 {
+            let (outcome, message): (String, Option<String>) =
+                serde_json::from_value(array[6].clone()).map_err(|_| "invalid-job")?;
+            if !matches!(
+                outcome.as_str(),
+                "accepted" | "rejected" | "unknown" | "unsent"
+            ) || (matches!(outcome.as_str(), "accepted" | "rejected") != message.is_some())
+            {
+                return Err("invalid-job");
+            }
+            Some(Attempt { outcome, message })
+        } else {
+            None
+        };
+        let envelope = if attempt.is_some() {
+            Value::Array(array[..6].to_vec())
+        } else {
+            value
+        };
         let (version, due, expires, relays, state, event): (
             u8,
             u64,
@@ -192,10 +259,12 @@ impl Job {
             Vec<String>,
             String,
             String,
-        ) = serde_json::from_slice(&bytes).map_err(|_| "invalid-job")?;
-        if version != 1
-            || expires <= due
-            || !matches!(state.as_str(), "scheduled" | "cancelled")
+        ) = serde_json::from_value(envelope).map_err(|_| "invalid-job")?;
+        if (if attempt.is_some() {
+            version != 2 || state != "attempted" || relays.len() != 1
+        } else {
+            version != 1 || !matches!(state.as_str(), "scheduled" | "cancelled")
+        }) || expires <= due
             || event.len() > LIMIT
         {
             return Err("invalid-job");
@@ -208,11 +277,16 @@ impl Job {
             relays,
             state,
             event,
+            attempt,
         })
     }
     fn row(&self, action: &str) -> Value {
         if action == "show" {
-            json!({"type":"schedule", "action":action, "state":self.state,"id":self.event.id,"due":self.due,"expires":self.expires,"relays":self.relays,"event":self.event,"error":null})
+            let mut row = json!({"type":"schedule", "action":action, "state":self.state,"id":self.event.id,"due":self.due,"expires":self.expires,"relays":self.relays,"event":self.event,"error":null});
+            if let Some(attempt) = &self.attempt {
+                row["attempt"] = json!({"relay":self.relays[0], "outcome":attempt.outcome, "message":attempt.message});
+            }
+            row
         } else {
             json!({"type":"schedule","action":action,"state":self.state,"id":self.event.id,"error":null})
         }
@@ -284,6 +358,7 @@ fn store(opts: &Options, event: Option<Event>) -> Result<Value> {
             relays: opts.relays.clone(),
             state: "scheduled".into(),
             event,
+            attempt: None,
         };
         commit(&opts.job, &dir, &job)?;
         parent.sync_all().map_err(|_| "storage-failed")?;
@@ -300,6 +375,9 @@ fn store(opts: &Options, event: Option<Event>) -> Result<Value> {
         dir.try_lock().map_err(|_| "storage-failed")?;
         let mut job = Job::read(&opts.job)?;
         if opts.action == "cancel" {
+            if job.attempt.is_some() {
+                return Err("already-attempted");
+            }
             if job.state != "cancelled" {
                 job.state = "cancelled".into();
                 commit(&opts.job, &dir, &job)?;
@@ -312,6 +390,142 @@ fn store(opts: &Options, event: Option<Event>) -> Result<Value> {
         Ok(job.row(&opts.action))
     }
 }
+fn parent_path(opts: &Options) -> &Path {
+    opts.job
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+fn eligible(opts: &Options, job: &Job, now: u64) -> Result<()> {
+    if job.attempt.is_some() {
+        return Err("already-attempted");
+    }
+    if job.state == "cancelled" {
+        return Err("cancelled");
+    }
+    if job.relays.len() != 1 {
+        return Err("invalid-policy");
+    }
+    if opts.allow_id.as_deref() != Some(job.event.id.as_str()) || opts.relays != job.relays {
+        return Err("permission-denied");
+    }
+    if now < job.due {
+        return Err("not-due");
+    }
+    if now >= job.expires {
+        return Err("expired");
+    }
+    Ok(())
+}
+fn now() -> Result<u64> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .map_err(|_| "storage-failed")
+}
+fn revalidate(opts: &Options, dir: &File, parent: &File, expected: &Job) -> Result<()> {
+    for (path, held) in [(&opts.job as &Path, dir), (parent_path(opts), parent)] {
+        let current = private_dir(path)?;
+        let a = current.metadata().map_err(|_| "storage-failed")?;
+        let b = held.metadata().map_err(|_| "storage-failed")?;
+        if (a.dev(), a.ino()) != (b.dev(), b.ino()) {
+            return Err("storage-failed");
+        }
+    }
+    if Job::read(&opts.job)?.bytes()? != expected.bytes()? {
+        return Err("invalid-job");
+    }
+    Ok(())
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Stage {
+    Selected,
+    Durable,
+    Observed(&'static str),
+}
+#[derive(Default)]
+struct Execution {
+    #[cfg(test)]
+    clock: Option<Box<dyn Fn() -> u64>>,
+    #[cfg(test)]
+    checkpoint: Option<Box<dyn FnMut(Stage) -> Result<()>>>,
+}
+impl Execution {
+    fn now(&self) -> Result<u64> {
+        #[cfg(test)]
+        if let Some(clock) = &self.clock {
+            return Ok(clock());
+        }
+        now()
+    }
+    fn checkpoint(&mut self, stage: Stage) -> Result<()> {
+        #[cfg(test)]
+        if let Some(checkpoint) = &mut self.checkpoint {
+            return checkpoint(stage);
+        }
+        let _ = stage;
+        Ok(())
+    }
+}
+async fn dispatch(opts: &Options) -> Result<Value> {
+    dispatch_with(opts, &mut Execution::default()).await
+}
+async fn dispatch_with(opts: &Options, execution: &mut Execution) -> Result<Value> {
+    let parent = private_dir(parent_path(opts))?;
+    if !opts.job.try_exists().map_err(|_| "storage-failed")? {
+        return Err("job-missing");
+    }
+    let dir = private_dir(&opts.job).map_err(|_| "invalid-job")?;
+    dir.try_lock().map_err(|_| "storage-failed")?;
+    let mut job = Job::read(&opts.job)?;
+    eligible(opts, &job, execution.now()?)?;
+    execution.checkpoint(Stage::Selected)?;
+    let mut contact_error = None;
+    let result =
+        crate::publish::attempt(&job.relays.clone(), opts.timeout, job.event.clone(), || {
+            let prepared = (|| -> Result<()> {
+                revalidate(opts, &dir, &parent, &job)?;
+                eligible(opts, &job, execution.now()?)?;
+                job.state = "attempted".into();
+                job.attempt = Some(Attempt {
+                    outcome: "unknown".into(),
+                    message: None,
+                });
+                commit(&opts.job, &dir, &job)?;
+                execution.checkpoint(Stage::Durable)?;
+                // Sync can cross expiry or revocation. Recheck after persistence,
+                // before the publication owner starts its network driver.
+                revalidate(opts, &dir, &parent, &job)?;
+                let now = execution.now()?;
+                if now >= job.expires {
+                    return Err("expired");
+                }
+                if now < job.due {
+                    return Err("not-due");
+                }
+                Ok(())
+            })();
+            prepared.map_err(|error| {
+                contact_error = Some(error);
+                error.into()
+            })
+        })
+        .await
+        .map_err(|_| contact_error.unwrap_or("storage-failed"))?;
+    let (outcome, message) = result.reports.into_iter().next().ok_or("storage-failed")?;
+    execution.checkpoint(Stage::Observed(outcome))?;
+    job.attempt = Some(Attempt {
+        outcome: outcome.into(),
+        message: message.clone(),
+    });
+    commit(&opts.job, &dir, &job)?;
+    if !result.shutdown_ok {
+        return Err("storage-failed");
+    }
+    Ok(
+        json!({"type":"schedule", "action":"run", "state":"attempted", "id":job.event.id, "relay":job.relays[0], "outcome":outcome, "message":message, "error":null}),
+    )
+}
 async fn run(args: &[String]) -> Result<Value> {
     // Complete delivery through EOF even for rejected create policy/arguments.
     // Validate without reserving any storage; report argument/policy errors first.
@@ -323,25 +537,44 @@ async fn run(args: &[String]) -> Result<Value> {
     };
     let opts = opts?;
     let event = event.transpose()?;
-    store(&opts, event)
+    if opts.action == "run" {
+        dispatch(&opts).await
+    } else {
+        store(&opts, event)
+    }
 }
 pub async fn execute(args: Vec<String>) -> i32 {
     let action = args
         .first()
-        .filter(|s| matches!(s.as_str(), "create" | "show" | "cancel"))
+        .filter(|s| matches!(s.as_str(), "create" | "show" | "cancel" | "run"))
         .map(String::as_str)
         .unwrap_or("unknown");
-    let result = tokio::select! {
-        result = run(&args) => result,
-        _ = tokio::signal::ctrl_c() => Err("storage-failed"),
+    let result = if action == "run" {
+        run(&args).await
+    } else {
+        tokio::select! {
+            result = run(&args) => result,
+            _ = tokio::signal::ctrl_c() => Err("storage-failed"),
+        }
     };
     let (row, code) = match result {
-        Ok(row) => (row, 0),
+        Ok(row) => {
+            let code = if action == "run" && row["outcome"] != "accepted" {
+                1
+            } else {
+                0
+            };
+            (row, code)
+        }
         Err(error) => {
             crate::diagnostic(format_args!("applecider-cli: schedule {error}"));
             let code = if matches!(
                 error,
-                "invalid-arguments" | "invalid-policy" | "invalid-event" | "too-large"
+                "invalid-arguments"
+                    | "invalid-policy"
+                    | "invalid-event"
+                    | "too-large"
+                    | "permission-denied"
             ) {
                 2
             } else {

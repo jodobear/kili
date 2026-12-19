@@ -209,7 +209,7 @@ review, downstream SDK archive replay and CI.
 ## Offline schedule intent
 
 `cargo test --locked --offline --test schedule_process` runs twelve sealed process
-cases, fixture control included. Exact event/policy across restart, idempotent
+cases plus native SIGINT regression, fixture control included. Exact event/policy across restart, idempotent
 cancel, EOF gating, decimal/window/destination policy, input/wire bounds, strict
 input, exclusive creation, private parent, invalid job and failed stdout.
 
@@ -222,8 +222,45 @@ Path regressions cover show/cancel alias suffix rejection with target unchanged,
 create no-replacement including dangling aliases, direct-path success, named-child
 requirements and private direct-parent policy across dot/separator spellings.
 
-SDK replay gates both schedule suites separately. Fifteen mocked Cargo cases
-require seven nonempty successful suites and reject each suite empty/failure.
+SDK replay gates each schedule suite separately. Nineteen mocked Cargo cases
+require nine nonempty successful suites and reject each suite empty/failure.
 Run `python3 -B dev/test-check-sdk.py` after committing, runner archives HEAD.
 Native full/fmt/strict Clippy/build and existing read/publication E2Es remain required.
 Parent owns independent review and actual downstream replay.
+
+
+## Foreground schedule run
+
+Frozen independent `tests/schedule_run_process.rs`, SHA256
+`1fc778395112e2c1db5c50f17b84219054aeb3b0182cf2ad67e50affe25725e2`,
+owns 18 process cases. Accepted/rejected/unknown/unsent, exact signed EVENT and ACK,
+wrong/malformed ACK, silent timeout, window/grant/destination refusals, contention,
+SIGKILL after receipt, durable show, attempted cancel refusal, zero resends.
+Positive protocol progress gates on receipt, never sleep.
+
+`tests/schedule_run_controls.rs` adds four independent groups for malformed argv,
+corrupt/nonprivate state, accepted-with-failed-stdout and SIGINT after receipt.
+Binary schedule tests use compile-time-only hooks for due-1/due/expires-1/expires,
+permission revocation before and after durable start, terminal-write failure, plus
+actual SIGKILL before contact and after matching ACK. Fresh test processes execute
+show and rerun against recovered unknown. No production hook argv/environment.
+Ignored `crash_child` helper runs only through owning SIGKILL test.
+
+```sh
+cargo test --locked --offline --test schedule_run_process
+cargo test --locked --offline --test schedule_run_controls
+cargo test --locked --offline --bin applecider-cli schedule::
+python3 -B dev/test-check-sdk.py
+```
+
+SDK replay independently gates both G2 suites alongside existing suites. Nineteen
+fake-Cargo cases reject each of nine suites empty/failing, retain positive control.
+Commit first; runner archives HEAD. Parent owns actual SDK replay, independent
+review and CI. No power-loss, public-relay, Windows or performance claim.
+
+G1 SIGINT control observes `/proc/PID/status` installed handler before signalling,
+keeps valid input writer open through bounded exit assertion, requires exit 1,
+static storage-failed row/diagnostic and absent job. Existing EOF case remains
+positive control. Restricted environment may suppress signal delivery. Preserve
+restricted failure; replay same binary/input natively with stdin held open and EOF
+control before diagnosing signal code. Native result never waives required check.
