@@ -264,3 +264,34 @@ static storage-failed row/diagnostic and absent job. Existing EOF case remains
 positive control. Restricted environment may suppress signal delivery. Preserve
 restricted failure; replay same binary/input natively with stdin held open and EOF
 control before diagnosing signal code. Native result never waives required check.
+
+
+## Ordered schedule destinations
+
+Sealed additive `acceptance/g3.rs` runs through `schedule_run_process` alongside
+all 18 frozen G2 cases. Original G1 remains 13 cases. G3 checks exact ordered
+grants, eight peers, mixed continuation, HTTP denial, contention, SIGINT at both
+indices, crash evidence, aggregate ACKs and failed output. Two guard controls
+prove concurrent later-contact detection and normal release. Sealed source SHA256
+`efa08be38e968f26691749d1ab608fae078c36d5d28293021ba76832b4c6d950`.
+
+`cargo test --locked --offline --bin applecider-cli schedule::multi_tests` adds
+compile-time-only clock/stop/checkpoint tests at both indices. Reservation and
+terminal commit write/file-sync/rename/directory-sync faults preserve complete
+snapshots. Clock edges/failure, permissions, identity/content/grant changes,
+previous-save barrier, held owner, stop transitions, ACK race, cleanup failure,
+active revocation/expiry and dirty ACK timeout check saved prefix/unstarted tail.
+Owned SIGKILL children stop after durable reservation and observed ACK; fresh
+process show precedes refused run/cancel. Ignored helper runs only under owner.
+No production test flags or environment bypass.
+
+Independent valid-state size check pads valid multi state with trailing JSON
+whitespace to exact 4 MiB, then one byte over. Below-limit control must load;
+oversized must fail. Size-check mutation must fail this assertion. Existing
+all-whitespace corrupt-state case remains sealed and unchanged.
+
+`schedule_run_controls` additionally fills owned Unix socket stdout before real
+CLI run. Two accepted results must persist despite bounded failed output; fresh
+show and refused restart prove no rollback/retry. Existing /dev/full and all G2
+controls remain. SDK replay continues gating same nine nonempty suites; new
+transition and pressure tests belong to already selected binary/control suites.
