@@ -286,3 +286,84 @@ async fn blocked_final_pipe_after_send_exits_and_preserves_outcome() {
     drop(peer);
     assert!(tokio::net::TcpStream::connect(addr).await.is_err());
 }
+
+#[tokio::test]
+async fn partial_request_timeout_closes_stdout_without_terminal_append() {
+    use tokio::io::AsyncReadExt;
+    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut job = Job::new(&peer).await;
+    job.path = job.root.join("partial-job").to_str().unwrap().into();
+    let mut draft = event();
+    draft.as_object_mut().unwrap().remove("id");
+    draft.as_object_mut().unwrap().remove("sig");
+    draft["content"] = json!("x".repeat(8192));
+    let mut create = command(
+        &[
+            "schedule",
+            "create",
+            "--mode",
+            "sign-later",
+            "--job",
+            &job.path,
+            "--due",
+            "0",
+            "--expires",
+            &u64::MAX.to_string(),
+            &job.url,
+        ]
+        .map(str::to_owned),
+    )
+    .spawn()
+    .unwrap();
+    create
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(draft.to_string().as_bytes())
+        .await
+        .unwrap();
+    assert!(finish(create).await.status.success());
+    let scheduled = job.row("show", 0).await;
+    let mut args = job.args();
+    let id = args.iter().position(|a| a == "--allow-id").unwrap() + 1;
+    args[id] = scheduled["id"].as_str().unwrap().into();
+    let budget = args
+        .iter()
+        .position(|a| a == "--signer-timeout-ms")
+        .unwrap()
+        + 1;
+    args[budget] = "250".into();
+    // Trusted test host reduces its own child's output pipe before exec.
+    // No helper remains, no signer starts, no product fault option exists.
+    let mut cmd = Command::new("python3");
+    cmd.args(["-B","-c","import fcntl,os,sys; assert fcntl.fcntl(1,fcntl.F_SETPIPE_SZ,4096)==4096; os.execv(sys.argv[1],sys.argv[1:])",env!("CARGO_BIN_EXE_applecider-cli")]).args(&args)
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    let mut child = cmd.spawn().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let input = child.stdin.take().unwrap();
+    let mut first = [0; 1];
+    tokio::select! {_ = peer.accept()=>panic!("contact during partial request"),n=stdout.read_exact(&mut first)=>{n.unwrap();}}
+    let out = tokio::select! {_ = peer.accept()=>panic!("contact during blocked request"),out=finish(child)=>out};
+    drop(input);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.stderr, b"applecider-cli: schedule signer-timeout\n");
+    let mut bytes = first.to_vec();
+    stdout.read_to_end(&mut bytes).await.unwrap();
+    assert!(bytes.len() > 1 && bytes.len() <= 4097);
+    assert!(
+        !bytes.contains(&b'\n'),
+        "partial record must not gain terminal JSONL"
+    );
+    assert!(serde_json::from_slice::<Value>(&bytes).is_err());
+    let row = job.row("show", 0).await;
+    assert_eq!(row["state"], "consumed");
+    assert_eq!(row["signer"], "failed");
+    assert_eq!(row["signer_error"], "signer-timeout");
+    assert_eq!(row["event"], Value::Null);
+    assert_eq!(row["attempts"], json!([]));
+    job.no_repeat().await;
+    no_contact(&peer).await;
+    let addr = peer.local_addr().unwrap();
+    drop(peer);
+    assert!(tokio::net::TcpStream::connect(addr).await.is_err());
+}

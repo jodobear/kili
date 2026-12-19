@@ -99,8 +99,7 @@ async fn adapter_real_deadline_frames_eof_and_ready_tie() {
         drop(reply);
     }
 }
-#[tokio::test(start_paused = true)]
-async fn adapter_partial_request_same_deadline_with_real_backpressure() {
+async fn partial_request_case(stop_ready: bool) {
     let (mut pipes, mut request, _reply) = pipes();
     pipes.request.writable().await.unwrap();
     let mut padding = 0;
@@ -125,7 +124,18 @@ async fn adapter_partial_request_same_deadline_with_real_backpressure() {
     let wire = format!("{}\n", json!({"type":"sign-request","version":1,"correlation":grant.correlation,"mode":"sign-later","id":event.id,"pubkey":event.pubkey,"draft":intent,"due":0,"expires":u64::MAX,"relays":["ws://127.0.0.1:17777/"]})).into_bytes();
     assert!(wire.len() > 4096 && wire.len() <= 131072);
     let mut partial = false;
-    let mut future = Box::pin(pipes.exchange(&wire, &grant, &event, quiet_stop(), &mut partial));
+    let stop_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stopped = stop_flag.clone();
+    let stop = futures::future::poll_fn(move |_| {
+        if stopped.load(std::sync::atomic::Ordering::SeqCst) {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+    .boxed()
+    .shared();
+    let mut future = Box::pin(pipes.exchange(&wire, &grant, &event, stop, &mut partial));
     assert!(future.as_mut().now_or_never().is_none());
     tokio::task::yield_now().await;
     assert!(future.as_mut().now_or_never().is_none());
@@ -149,10 +159,18 @@ async fn adapter_partial_request_same_deadline_with_real_backpressure() {
     assert!(future.as_mut().now_or_never().is_none());
     tokio::time::advance(Duration::from_millis(499)).await;
     assert!(future.as_mut().now_or_never().is_none());
-    tokio::time::advance(Duration::from_millis(1)).await;
+    if stop_ready {
+        stop_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+    } else {
+        tokio::time::advance(Duration::from_millis(1)).await;
+    }
     assert_eq!(
         future.as_mut().now_or_never().unwrap().err(),
-        Some("signer-timeout")
+        Some(if stop_ready {
+            "interrupted"
+        } else {
+            "signer-timeout"
+        })
     );
     drop(future);
     assert!(
@@ -160,6 +178,15 @@ async fn adapter_partial_request_same_deadline_with_real_backpressure() {
         "deadline expired while real legal request remained incomplete"
     );
 }
+#[tokio::test(start_paused = true)]
+async fn adapter_partial_request_same_deadline_with_real_backpressure() {
+    partial_request_case(false).await;
+}
+#[tokio::test(start_paused = true)]
+async fn adapter_stop_during_partial_blocked_request() {
+    partial_request_case(true).await;
+}
+
 struct Trial {
     scratch: super::super::tests::Scratch,
     opts: Options,
@@ -1353,4 +1380,100 @@ async fn owner_finish_same_poll_deadline_crossing_never_authorizes() {
         assert!(trial.peer.accept().now_or_never().is_none());
         tokio::time::pause();
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn adapter_ready_reply_stop_and_deadline_precedence() {
+    for (elapsed, expected) in [(499, "interrupted"), (500, "signer-timeout")] {
+        let (mut pipes, mut request, mut reply) = pipes();
+        pipes.request.writable().await.unwrap();
+        let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let read = flag.clone();
+        let stop = futures::future::poll_fn(move |_| {
+            if read.load(std::sync::atomic::Ordering::SeqCst) {
+                std::task::Poll::Ready(())
+            } else {
+                std::task::Poll::Pending
+            }
+        })
+        .boxed()
+        .shared();
+        let grant = grant();
+        let event = fixture();
+        let mut partial = false;
+        let mut future = Box::pin(pipes.exchange(b"request\n", &grant, &event, stop, &mut partial));
+        assert!(future.as_mut().now_or_never().is_none());
+        let mut buf = [0; 8];
+        request.read_exact(&mut buf).await.unwrap();
+        reply.write_all(&response()).await.unwrap();
+        drop(reply);
+        tokio::time::advance(Duration::from_millis(elapsed)).await;
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            future.as_mut().now_or_never().unwrap().err(),
+            Some(expected)
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn owner_stop_during_ready_reply_poll_refuses_signed_save() {
+    let trial = Trial::new().await;
+    let (mut pipes, mut request, mut reply) = pipes();
+    pipes.request.writable().await.unwrap();
+    let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let read = flag.clone();
+    let stop = futures::future::poll_fn(move |_| {
+        if read.load(std::sync::atomic::Ordering::SeqCst) {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+    .boxed()
+    .shared();
+    pipes.finish = Some(Box::new(move |deadline| {
+        assert_eq!(Instant::now(), deadline - Duration::from_millis(1));
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+    }));
+    let mut execution = Execution {
+        signer_pipes: Some(pipes),
+        stop: Some(stop),
+        clock: Some(Box::new(|| Ok(60))),
+        ..Default::default()
+    };
+    let mut future = Box::pin(dispatch_with(&trial.opts, &mut execution));
+    assert!(future.as_mut().now_or_never().is_none());
+    use tokio::io::AsyncBufReadExt;
+    let mut reader = tokio::io::BufReader::new(&mut request);
+    let mut line = String::new();
+    reader.read_line(&mut line).await.unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&line).unwrap()["type"],
+        "sign-request"
+    );
+    reply.write_all(&response()).await.unwrap();
+    drop(reply);
+    tokio::time::advance(Duration::from_millis(499)).await;
+    assert_eq!(
+        future.as_mut().now_or_never().unwrap().err(),
+        Some("interrupted")
+    );
+    drop(future);
+    let mut rest = Vec::new();
+    request.read_to_end(&mut rest).await.unwrap();
+    assert!(rest.is_empty());
+    trial.snapshot("consumed", "unknown");
+    tokio::time::resume();
+    lifecycle_guard(&trial.peer, async {
+        assert_eq!(fresh(&trial.opts.job, "show").await["event"], Value::Null);
+        for action in ["run", "cancel"] {
+            assert_eq!(
+                fresh(&trial.opts.job, action).await["error"],
+                "already-consumed"
+            );
+        }
+    })
+    .await;
+    retire_trial(trial).await;
 }
