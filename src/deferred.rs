@@ -260,6 +260,8 @@ pub(super) fn row(job: &Job, action: &str) -> Value {
     row
 }
 pub(super) struct Pipes {
+    #[cfg(test)]
+    finish: Option<Box<dyn FnMut(Instant)>>,
     request: pipe::Sender,
     response: pipe::Receiver,
 }
@@ -274,6 +276,8 @@ impl Pipes {
             .try_clone_to_owned()
             .map_err(|_| "invalid-policy")?;
         Ok(Self {
+            #[cfg(test)]
+            finish: None,
             request: pipe::Sender::from_owned_fd(request).map_err(|_| "invalid-policy")?,
             response: pipe::Receiver::from_owned_fd(response).map_err(|_| "invalid-policy")?,
         })
@@ -338,12 +342,19 @@ impl Pipes {
                     _ => (),
                 }
             }
-            parse_reply(&bytes, grant, expected)
+            let result = parse_reply(&bytes, grant, expected);
+            #[cfg(test)]
+            if let Some(finish) = &mut self.finish {
+                finish(deadline);
+            }
+            result
         };
         tokio::select! { biased;
             _ = tokio::time::sleep_until(deadline) => Err("signer-timeout"),
             _ = stop => Err("interrupted"),
-            result = work => result,
+            // Timer may have been pending before synchronous parsing/verification
+            // crossed its deadline during this same poll.
+            result = work => if Instant::now() >= deadline { Err("signer-timeout") } else { result },
         }
     }
 }

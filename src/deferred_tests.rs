@@ -20,6 +20,7 @@ fn pipes() -> (Pipes, pipe::Receiver, pipe::Sender) {
     let (response_read, response_write) = std::io::pipe().unwrap();
     (
         Pipes {
+            finish: None,
             request: pipe::Sender::from_owned_fd(request_write.into()).unwrap(),
             response: pipe::Receiver::from_owned_fd(response_read.into()).unwrap(),
         },
@@ -1131,4 +1132,112 @@ async fn owner_post_claim_backward_window_never_emits_prompt() {
             .await
             .is_err()
     );
+}
+
+// Tokio 1.54.2 advance updates its paused clock before its first yield.
+// Poll once inside the work poll, then assert actual production Instant moved.
+fn cross_finish(deadline: Instant, extra_ms: u64) {
+    assert_eq!(Instant::now(), deadline - Duration::from_millis(1));
+    if extra_ms != 0 {
+        assert!(
+            tokio::time::advance(Duration::from_millis(extra_ms))
+                .now_or_never()
+                .is_none()
+        );
+    }
+    assert_eq!(
+        Instant::now(),
+        deadline - Duration::from_millis(1) + Duration::from_millis(extra_ms)
+    );
+}
+#[tokio::test(start_paused = true)]
+async fn adapter_finish_same_poll_before_deadline_succeeds() {
+    let (mut pipes, mut request, mut reply) = pipes();
+    pipes.request.writable().await.unwrap();
+    pipes.finish = Some(Box::new(|deadline| cross_finish(deadline, 0)));
+    let grant = grant();
+    let event = fixture();
+    let mut partial = false;
+    let mut future =
+        Box::pin(pipes.exchange(b"request\n", &grant, &event, quiet_stop(), &mut partial));
+    assert!(future.as_mut().now_or_never().is_none());
+    let mut buf = [0; 8];
+    request.read_exact(&mut buf).await.unwrap();
+    reply.write_all(&response()).await.unwrap();
+    drop(reply);
+    tokio::time::advance(Duration::from_millis(499)).await;
+    assert_eq!(
+        future
+            .as_mut()
+            .now_or_never()
+            .expect("ready real reply")
+            .unwrap()
+            .id,
+        event.id
+    );
+}
+#[tokio::test(start_paused = true)]
+async fn owner_finish_same_poll_deadline_crossing_never_authorizes() {
+    for extra_ms in [1, 2] {
+        let trial = Trial::new().await;
+        let (mut pipes, mut request, mut reply) = pipes();
+        pipes.request.writable().await.unwrap();
+        let reached = Rc::new(Cell::new(false));
+        let seen = reached.clone();
+        pipes.finish = Some(Box::new(move |deadline| {
+            cross_finish(deadline, extra_ms);
+            seen.set(true);
+        }));
+        let mut execution = Execution {
+            signer_pipes: Some(pipes),
+            clock: Some(Box::new(|| Ok(60))),
+            ..Default::default()
+        };
+        let mut future = Box::pin(dispatch_with(&trial.opts, &mut execution));
+        assert!(future.as_mut().now_or_never().is_none());
+        use tokio::io::AsyncBufReadExt;
+        let mut reader = tokio::io::BufReader::new(&mut request);
+        let mut line = String::new();
+        reader.read_line(&mut line).await.unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&line).unwrap()["type"],
+            "sign-request"
+        );
+        reply.write_all(&response()).await.unwrap();
+        drop(reply);
+        tokio::time::advance(Duration::from_millis(499)).await;
+        let result = future.as_mut().now_or_never();
+        assert!(reached.get(), "real verified reply completed work poll");
+        let stored = Job::read(&trial.opts.job).unwrap();
+        assert!(
+            stored.row("show")["event"].is_null(),
+            "deadline crossing saved signed event"
+        );
+        assert!(
+            stored.attempts.is_none(),
+            "deadline crossing reserved relay"
+        );
+        assert_eq!(
+            result.expect("deadline refusal ready").err(),
+            Some("signer-timeout")
+        );
+        drop(future);
+        assert_eq!(stored.state, "consumed");
+        assert_eq!(stored.deferred.as_ref().unwrap().signer, "failed");
+        assert_eq!(stored.row("show")["signer_error"], "signer-timeout");
+        let mut rest = Vec::new();
+        request.read_to_end(&mut rest).await.unwrap();
+        assert!(rest.is_empty());
+        let before = fs::read(trial.opts.job.join("state.json")).unwrap();
+        let recovered = fresh(&trial.opts.job, "show").await;
+        assert_eq!(recovered, stored.row("show"));
+        for action in ["run", "cancel"] {
+            assert_eq!(
+                fresh(&trial.opts.job, action).await["error"],
+                "already-consumed"
+            );
+        }
+        assert_eq!(fs::read(trial.opts.job.join("state.json")).unwrap(), before);
+        assert!(trial.peer.accept().now_or_never().is_none());
+    }
 }
