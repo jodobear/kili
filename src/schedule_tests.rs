@@ -1,6 +1,12 @@
 use super::*;
 use crate::process_test::GuardedSpawn;
 use std::sync::atomic::{AtomicUsize, Ordering};
+// Production closes the locked directory before returning. Before reusing
+// that job, let every concurrent child finish releasing inherited descriptors.
+pub(super) async fn job_closed() {
+    crate::process_test::retire(|| ()).await;
+}
+
 pub(super) struct Scratch(pub(super) PathBuf);
 impl Scratch {
     pub(super) fn new() -> Self {
@@ -280,6 +286,7 @@ async fn terminal_write_failure_keeps_durable_unknown() {
         Job::read(&opts.job).unwrap().attempt.unwrap().outcome,
         "unknown"
     );
+    job_closed().await;
     assert_eq!(dispatch(&opts).await.unwrap_err(), "already-attempted");
     no_contact(&listener).await;
 }
@@ -367,7 +374,7 @@ async fn sigkill_at_durable_start_and_after_matching_ack_never_resends() {
             .kill_on_drop(true);
             cmd
         };
-        let mut child = command(mode).guarded_spawn().unwrap();
+        let (mut child, startup) = command(mode).guarded_spawn().await.unwrap();
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
         let barrier = async {
             loop {
@@ -406,6 +413,7 @@ async fn sigkill_at_durable_start_and_after_matching_ack_never_resends() {
         })
         .await
         .unwrap();
+        drop(startup);
         child.kill().await.unwrap(); // Tokio kill sends SIGKILL and reaps.
         let shown = command("show").guarded_output().await.unwrap();
         assert!(shown.status.success());

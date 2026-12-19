@@ -66,6 +66,14 @@ impl Trial {
         };
         Self { path, opts, peers }
     }
+    async fn retire(mut self) {
+        let peers = self
+            .peers
+            .drain(..)
+            .map(|p| std::sync::Arc::try_unwrap(p).unwrap())
+            .collect();
+        crate::process_test::retire_peers(peers).await;
+    }
     fn execution(&self) -> Execution {
         Execution {
             clock: Some(Box::new(|| Ok(60))),
@@ -606,7 +614,7 @@ async fn killed_after_reservation_and_observed_ack_at_both_indices_never_restart
                 .kill_on_drop(true);
                 cmd
             };
-            let mut child = command(mode).guarded_spawn().unwrap();
+            let (mut child, startup) = command(mode).guarded_spawn().await.unwrap();
             let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
             let barrier = async {
                 loop {
@@ -625,15 +633,12 @@ async fn killed_after_reservation_and_observed_ack_at_both_indices_never_restart
             })
             .await
             .unwrap();
+            drop(startup);
             tokio::time::timeout(Duration::from_secs(3), child.kill())
                 .await
                 .unwrap()
                 .unwrap();
-            let shown =
-                tokio::time::timeout(Duration::from_secs(3), command("show").guarded_output())
-                    .await
-                    .unwrap()
-                    .unwrap();
+            let shown = command("show").guarded_output().await.unwrap();
             assert!(shown.status.success());
             let row: Value = String::from_utf8(shown.stdout)
                 .unwrap()
@@ -644,11 +649,7 @@ async fn killed_after_reservation_and_observed_ack_at_both_indices_never_restart
             t.snapshot(&partial(index, true, false));
             let before = fs::read(t.opts.job.join("state.json")).unwrap();
             for action in ["run", "cancel"] {
-                let out =
-                    tokio::time::timeout(Duration::from_secs(3), command(action).guarded_output())
-                        .await
-                        .unwrap()
-                        .unwrap();
+                let out = command(action).guarded_output().await.unwrap();
                 assert_eq!(out.status.code(), Some(1));
                 assert!(
                     String::from_utf8(out.stdout)
@@ -834,6 +835,8 @@ async fn actual_shutdown_failure(index: usize, latched_stop: bool) {
         .shared(),
     );
     let stop = execution.stop.as_ref().unwrap().clone();
+    let injected = Rc::new(Cell::new(false));
+    let hit = injected.clone();
     execution.publication = Some(Box::new(move |at, publication| {
         if at == index {
             assert!(
@@ -845,6 +848,7 @@ async fn actual_shutdown_failure(index: usize, latched_stop: bool) {
                 vec![("accepted", Some("exact\\text\u{7f}\u{85}".into()))]
             );
             publication.shutdown_ok = false;
+            hit.set(true);
             if latched_stop {
                 tx.take().unwrap().send(()).unwrap();
                 assert!(
@@ -866,9 +870,11 @@ async fn actual_shutdown_failure(index: usize, latched_stop: bool) {
         t.run(&mut execution, index + 1).await.unwrap_err(),
         "storage-failed"
     );
+    assert!(injected.get(), "missed shutdown failure at {index}");
     assert_eq!(*selected.borrow(), (0..=index).collect::<Vec<_>>());
     t.snapshot(&partial(index, true, true));
     let before = fs::read(t.opts.job.join("state.json")).unwrap();
+    super::tests::job_closed().await;
     assert_eq!(dispatch(&t.opts).await.unwrap_err(), "already-attempted");
     assert_eq!(fs::read(t.opts.job.join("state.json")).unwrap(), before);
 }
@@ -891,7 +897,9 @@ async fn actual_shutdown_failure_second_with_stop() {
 
 #[tokio::test]
 async fn actual_shutdown_failure_final() {
-    actual_shutdown_failure(2, false).await;
+    let ((), observed) =
+        crate::process_test::probe_retirement(actual_shutdown_failure(2, false)).await;
+    assert!(observed, "redispatch skipped job close wait");
 }
 #[tokio::test]
 async fn actual_shutdown_failure_final_with_stop() {
@@ -955,21 +963,10 @@ async fn cleanup_owner_cancelled_network_retires_and_refuses_final_success() {
             );
         }
         let bytes = fs::read(t.opts.job.join("state.json")).unwrap();
+        super::tests::job_closed().await;
         assert_eq!(dispatch(&t.opts).await.err(), Some("already-attempted"));
         assert_eq!(fs::read(t.opts.job.join("state.json")).unwrap(), bytes);
-        let addresses = t
-            .peers
-            .iter()
-            .map(|p| p.local_addr().unwrap())
-            .collect::<Vec<_>>();
-        crate::process_test::retire(|| {
-            drop(t);
-            for addr in addresses {
-                assert!(
-                    std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err()
-                );
-            }
-        });
+        t.retire().await;
     }
 }
 
@@ -985,10 +982,7 @@ async fn terminal_fresh(t: &Trial, mode: &str, expected_exit: i32) -> Value {
     .env("G3_TEST_MODE", mode)
     .stdin(std::process::Stdio::null())
     .kill_on_drop(true);
-    let out = tokio::time::timeout(Duration::from_secs(3), cmd.guarded_output())
-        .await
-        .unwrap()
-        .unwrap();
+    let out = cmd.guarded_output().await.unwrap();
     assert_eq!(out.status.code(), Some(expected_exit));
     assert!(out.stdout.ends_with(b"\n"));
     let text = String::from_utf8(out.stdout).unwrap();
@@ -1071,6 +1065,7 @@ async fn terminal_save_case(index: usize, mode: &'static str) {
     })
     .await;
     assert_eq!(reached.get(), 1);
+    super::tests::job_closed().await;
     fs::set_permissions(&t.opts.job, fs::Permissions::from_mode(0o700)).unwrap();
     let outcomes = if mode == "unchanged" {
         vec!["accepted"; 3]
@@ -1099,19 +1094,7 @@ async fn terminal_save_case(index: usize, mode: &'static str) {
                 .is_err()
         );
     }
-    let addresses = t
-        .peers
-        .iter()
-        .map(|p| p.local_addr().unwrap())
-        .collect::<Vec<_>>();
-    crate::process_test::retire(|| {
-        drop(t);
-        for address in addresses {
-            assert!(
-                std::net::TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_err()
-            );
-        }
-    });
+    t.retire().await;
     eprintln!(
         "terminal-save index={index} mode={mode} outcomes={outcomes:?} observed_error={:?}",
         result.as_ref().err()
@@ -1138,4 +1121,11 @@ async fn terminal_save_transitions_all_indices() {
             terminal_save_case(index, mode).await;
         }
     }
+}
+
+#[tokio::test]
+#[should_panic(expected = "queued late contact")]
+async fn final_peer_detects_contact_while_retirement_queued() {
+    let t = Trial::new().await;
+    crate::process_test::contact_while_queued(t.peers[2].local_addr().unwrap(), t.retire()).await;
 }

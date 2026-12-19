@@ -32,6 +32,27 @@ fn command(args: &[String]) -> Command {
         .kill_on_drop(true);
     command
 }
+async fn write_input(child: &mut Child, bytes: &[u8]) -> std::io::Result<()> {
+    let mut input = child.stdin.take().unwrap();
+    match tokio::time::timeout(Duration::from_secs(4), input.write_all(bytes)).await {
+        Ok(result) => result,
+        Err(_) => {
+            tokio::time::timeout(Duration::from_secs(4), child.kill())
+                .await
+                .expect("reap stalled child")?;
+            Err(std::io::ErrorKind::TimedOut.into())
+        }
+    }
+}
+
+async fn sign_response(child: &mut Child) {
+    let response = json!({"type":"sign-response","version":1,"correlation":"a".repeat(64),
+        "status":"signed","event":event()});
+    write_input(child, format!("{response}\n").as_bytes())
+        .await
+        .unwrap();
+}
+
 async fn finish(child: Child) -> std::process::Output {
     tokio::time::timeout(Duration::from_secs(4), child.wait_with_output())
         .await
@@ -54,36 +75,41 @@ impl Job {
         fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
         let path = root.join("job").to_str().unwrap().to_owned();
         let url = format!("ws://{}/", peer.local_addr().unwrap());
-        let mut child = command(
+        let job = Self { root, path, url };
+        job.create(None).await;
+        job
+    }
+    async fn create(&self, content: Option<String>) {
+        let (mut child, startup) = command(
             &[
                 "schedule",
                 "create",
                 "--mode",
                 "sign-later",
                 "--job",
-                &path,
+                &self.path,
                 "--due",
                 "0",
                 "--expires",
                 &u64::MAX.to_string(),
-                &url,
+                &self.url,
             ]
             .map(str::to_owned),
         )
         .guarded_spawn()
+        .await
         .unwrap();
         let mut draft = event();
         draft.as_object_mut().unwrap().remove("id");
         draft.as_object_mut().unwrap().remove("sig");
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(draft.to_string().as_bytes())
+        if let Some(content) = content {
+            draft["content"] = json!(content);
+        }
+        write_input(&mut child, draft.to_string().as_bytes())
             .await
             .unwrap();
         assert!(finish(child).await.status.success());
-        Self { root, path, url }
+        drop(startup);
     }
     fn args(&self) -> Vec<String> {
         vec![
@@ -118,9 +144,10 @@ impl Job {
                 self.path.clone(),
             ]
         };
-        let mut child = command(&args).guarded_spawn().unwrap();
+        let (mut child, startup) = command(&args).guarded_spawn().await.unwrap();
         drop(child.stdin.take());
         let out = finish(child).await;
+        drop(startup);
         assert_eq!(out.status.code(), Some(exit));
         assert!(
             !out.stdout
@@ -178,11 +205,12 @@ async fn broken_request_pipe_consumes_without_terminal_record_or_contact() {
     drop(read);
     let mut cmd = command(&job.args());
     cmd.stdout(write);
-    let mut child = cmd.guarded_spawn().unwrap();
+    let (mut child, startup) = cmd.guarded_spawn().await.unwrap();
     drop(cmd);
     drop(child.stdin.take());
     let out = finish(child).await;
     assert_eq!(out.status.code(), Some(1));
+    drop(startup);
     assert_eq!(out.stderr, b"applecider-cli: schedule storage-failed\n");
     let row = job.row("show", 0).await;
     assert_eq!(row["state"], "consumed");
@@ -191,23 +219,22 @@ async fn broken_request_pipe_consumes_without_terminal_record_or_contact() {
     assert_eq!(row["attempts"], json!([]));
     job.no_repeat().await;
     no_contact(&peer).await;
-    retire_peer(peer);
+    retire_peer(peer).await;
 }
 #[tokio::test]
 async fn failed_final_pipe_after_send_preserves_signed_event_and_accepted_outcome() {
     let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let job = Job::new(&peer).await;
-    let mut child = command(&job.args()).guarded_spawn().unwrap();
+    let (mut child, startup) = command(&job.args()).guarded_spawn().await.unwrap();
     let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap());
     let mut line = String::new();
     tokio::select! {_ = peer.accept()=>panic!("early contact"),n=bounded_read(stdout.read_line(&mut line))=>{assert!(n.unwrap()>0);}}
     let request: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(request["type"], "sign-request");
     assert_eq!(request["id"], event()["id"]);
+    drop(startup);
     drop(stdout);
-    let mut stdin = child.stdin.take().unwrap();
-    stdin.write_all(format!("{}\n",json!({"type":"sign-response","version":1,"correlation":"a".repeat(64),"status":"signed","event":event()})).as_bytes()).await.unwrap();
-    drop(stdin);
+    sign_response(&mut child).await;
     let (out, ()) = tokio::time::timeout(Duration::from_secs(4), async {
         tokio::join!(finish(child), accepted(&peer))
     })
@@ -223,7 +250,7 @@ async fn failed_final_pipe_after_send_preserves_signed_event_and_accepted_outcom
     );
     job.no_repeat().await;
     no_contact(&peer).await;
-    retire_peer(peer);
+    retire_peer(peer).await;
 }
 
 #[tokio::test]
@@ -238,7 +265,7 @@ async fn blocked_final_pipe_after_send_exits_and_preserves_outcome() {
             .unwrap();
     let mut cmd = command(&job.args());
     cmd.stdout(write);
-    let mut child = cmd.guarded_spawn().unwrap();
+    let (mut child, startup) = cmd.guarded_spawn().await.unwrap();
     drop(cmd);
     let reader = tokio::net::unix::pipe::Receiver::from_owned_fd(read.into()).unwrap();
     let mut reader = tokio::io::BufReader::new(reader);
@@ -248,6 +275,7 @@ async fn blocked_final_pipe_after_send_exits_and_preserves_outcome() {
         serde_json::from_str::<Value>(&request).unwrap()["type"],
         "sign-request"
     );
+    drop(startup);
     padding.writable().await.unwrap();
     let mut filled = 0;
     loop {
@@ -258,9 +286,7 @@ async fn blocked_final_pipe_after_send_exits_and_preserves_outcome() {
         }
     }
     assert!(filled > 0);
-    let mut stdin = child.stdin.take().unwrap();
-    stdin.write_all(format!("{}\n",json!({"type":"sign-response","version":1,"correlation":"a".repeat(64),"status":"signed","event":event()})).as_bytes()).await.unwrap();
-    drop(stdin);
+    sign_response(&mut child).await;
     let (out, ()) = tokio::time::timeout(Duration::from_secs(4), async {
         tokio::join!(finish(child), accepted(&peer))
     })
@@ -284,7 +310,7 @@ async fn blocked_final_pipe_after_send_exits_and_preserves_outcome() {
     );
     job.no_repeat().await;
     no_contact(&peer).await;
-    retire_peer(peer);
+    retire_peer(peer).await;
 }
 
 #[tokio::test]
@@ -293,36 +319,7 @@ async fn partial_request_timeout_closes_stdout_without_terminal_append() {
     let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut job = Job::new(&peer).await;
     job.path = job.root.join("partial-job").to_str().unwrap().into();
-    let mut draft = event();
-    draft.as_object_mut().unwrap().remove("id");
-    draft.as_object_mut().unwrap().remove("sig");
-    draft["content"] = json!("x".repeat(8192));
-    let mut create = command(
-        &[
-            "schedule",
-            "create",
-            "--mode",
-            "sign-later",
-            "--job",
-            &job.path,
-            "--due",
-            "0",
-            "--expires",
-            &u64::MAX.to_string(),
-            &job.url,
-        ]
-        .map(str::to_owned),
-    )
-    .guarded_spawn()
-    .unwrap();
-    create
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(draft.to_string().as_bytes())
-        .await
-        .unwrap();
-    assert!(finish(create).await.status.success());
+    job.create(Some("x".repeat(8192))).await;
     let scheduled = job.row("show", 0).await;
     let mut args = job.args();
     let id = args.iter().position(|a| a == "--allow-id").unwrap() + 1;
@@ -338,11 +335,12 @@ async fn partial_request_timeout_closes_stdout_without_terminal_append() {
     let mut cmd = Command::new("python3");
     cmd.args(["-B","-c","import fcntl,os,sys; assert fcntl.fcntl(1,fcntl.F_SETPIPE_SZ,4096)==4096; os.execv(sys.argv[1],sys.argv[1:])",env!("CARGO_BIN_EXE_applecider-cli")]).args(&args)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-    let mut child = cmd.guarded_spawn().unwrap();
+    let (mut child, startup) = cmd.guarded_spawn().await.unwrap();
     let mut stdout = child.stdout.take().unwrap();
     let input = child.stdin.take().unwrap();
     let mut first = [0; 1];
     tokio::select! {_ = peer.accept()=>panic!("contact during partial request"),n=bounded_read(stdout.read_exact(&mut first))=>{n.unwrap();}}
+    drop(startup);
     let out = tokio::select! {_ = peer.accept()=>panic!("contact during blocked request"),out=finish(child)=>out};
     drop(input);
     assert_eq!(out.status.code(), Some(1));
@@ -366,23 +364,28 @@ async fn partial_request_timeout_closes_stdout_without_terminal_append() {
     assert_eq!(row["attempts"], json!([]));
     job.no_repeat().await;
     no_contact(&peer).await;
-    retire_peer(peer);
+    retire_peer(peer).await;
 }
 
-fn retire_peer(peer: TcpListener) {
-    let addr = peer.local_addr().unwrap();
-    process_test::retire(|| {
-        drop(peer);
-        assert!(std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err());
-    });
+async fn retire_peer(peer: TcpListener) {
+    process_test::retire_peers(vec![peer]).await;
 }
 #[tokio::test]
 async fn integration_start_and_listener_retirement_use_shared_owner() {
     let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut cmd = command(&["--help".into()]);
-    let (child, start_observed) = process_test::probe_start(|| cmd.guarded_spawn().unwrap());
+    let (started, start_observed) = process_test::probe_start(cmd.guarded_spawn()).await;
+    let (child, startup) = started.unwrap();
     assert!(finish(child).await.status.success());
-    let ((), retire_observed) = process_test::probe_retirement(|| retire_peer(peer));
+    drop(startup);
+    let (output, output_observed) =
+        process_test::probe_start(command(&["--help".into()]).guarded_output()).await;
+    assert!(output.unwrap().status.success());
+    assert!(
+        output_observed,
+        "integration output bypassed shared FD owner"
+    );
+    let ((), retire_observed) = process_test::probe_retirement(retire_peer(peer)).await;
     assert!(
         start_observed,
         "integration child start bypassed shared FD owner"
@@ -399,4 +402,56 @@ async fn bounded_read<T>(
     tokio::time::timeout(Duration::from_secs(2), read)
         .await
         .expect("owned output read deadline")
+}
+
+#[tokio::test]
+#[should_panic(expected = "queued late contact")]
+async fn integration_detects_contact_while_retirement_queued() {
+    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    process_test::contact_while_queued(peer.local_addr().unwrap(), retire_peer(peer)).await;
+}
+
+#[tokio::test]
+async fn stalled_input_reaps_child_and_releases_startup() {
+    use futures::FutureExt;
+    use std::os::unix::process::ExitStatusExt;
+    use tokio::io::AsyncReadExt;
+    use tokio::time::{advance, pause, resume, timeout};
+
+    let stalled = r#"
+import fcntl, os, time
+capacity = fcntl.fcntl(0, fcntl.F_GETPIPE_SZ)
+os.write(1, capacity.to_bytes(4, "big"))
+time.sleep(12)
+"#;
+    let (mut child, startup) = Command::new("python3")
+        .args(["-B", "-c", stalled])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .guarded_spawn()
+        .await
+        .unwrap();
+    let capacity = bounded_read(child.stdout.take().unwrap().read_u32())
+        .await
+        .unwrap();
+    let bytes = vec![0; capacity as usize + 1];
+    let mut retirement = Box::pin(process_test::retire(|| ()));
+    assert!(retirement.as_mut().now_or_never().is_none());
+    {
+        let mut write = std::pin::pin!(write_input(&mut child, &bytes));
+        pause();
+        assert!(write.as_mut().now_or_never().is_none());
+        advance(Duration::from_secs(4)).await;
+        resume();
+        let error = timeout(Duration::from_secs(2), write)
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    }
+    assert!(child.id().is_none(), "stalled child still owned");
+    assert_eq!(child.try_wait().unwrap().unwrap().signal(), Some(9));
+    drop(startup);
+    timeout(Duration::from_secs(4), retirement).await.unwrap();
 }

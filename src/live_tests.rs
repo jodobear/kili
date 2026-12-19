@@ -113,8 +113,14 @@ async fn retirement_case(case: &'static str) {
             let (state, state_rx) = watch::channel((None, None));
             let (control_tx, control_rx) = watch::channel(None);
             let (done, retired) = std::sync::mpsc::sync_channel(1);
-            let deadline = Instant::now() + Duration::from_millis(100);
+            let (arm_deadline, deadline_rx) = oneshot::channel();
+            let initial_deadline = || Instant::now() + Duration::from_millis(100);
             let task = spawn_read(async move {
+                let deadline = if case == "timeout" {
+                    deadline_rx.await.unwrap()
+                } else {
+                    initial_deadline()
+                };
                 monitor(lease, deadline, state, control_rx).await;
                 let _ = done.send(());
             });
@@ -122,6 +128,9 @@ async fn retirement_case(case: &'static str) {
             let controller = std::thread::spawn(move || {
                 let owner_thread = entered_rx.recv_timeout(Duration::from_secs(3)).unwrap();
                 if case == "timeout" {
+                    // Start the real deadline only once apply holds the owner thread.
+                    let deadline = initial_deadline();
+                    arm_deadline.send(deadline).unwrap();
                     runtime.block_on(async {
                         tokio::time::sleep_until(deadline).await;
                     });

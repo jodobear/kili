@@ -57,8 +57,14 @@ for name, digest in json.loads(os.environ['FIXTURES']).items():
   raise SystemExit('Archive fixture mismatch: '+name)
 target = Path(os.environ['CARGO_TARGET_DIR'])
 base = ['test', '--locked', '--offline']
-if args == ['metadata', '--locked', '--format-version', '1']:
+if mode == 'custom-target' and os.environ.get('CARGO_BUILD_TARGET') != 'custom-triple':
+ raise SystemExit('Lost environment target')
+if mode == 'custom-config' and (Path(os.environ['CARGO_HOME'])/'config.toml').read_text() != 'build.target = "custom-triple"':
+ raise SystemExit('Lost configured target')
+if args == ['pkgid', '--locked', '--offline', 'applecider']:
  label = 'resolution'
+elif args == ['tree', '--locked', '--offline', '--color', 'never', '--edges', 'normal', '--prefix', 'depth', '--depth', '1']:
+ label = 'tree'
 elif args == ['build', '--locked', '--offline', '--bin', 'applecider-cli', '--target-dir', str(target), '--message-format=json']:
  label = 'build'
 elif args == base+['--all-targets', '--', '--test-threads=1']:
@@ -77,10 +83,24 @@ else:
  raise SystemExit('Unexpected Cargo command: '+repr(args))
 with open(os.environ['CALLS'], 'a') as f: f.write(label+'\n')
 if mode == label+'-fail': sys.exit(1)
+if mode == label+'-empty' and label in ['resolution','tree']: sys.exit(0)
+sdk = (root/'../sdk').resolve()
 if label == 'resolution':
- path = str((root/'../sdk/Cargo.toml').resolve())
- if mode == 'wrong-resolution': path = '/wrong/Cargo.toml'
- print(json.dumps({'packages':[{'name':'applecider','manifest_path':path}]}))
+ if mode == 'ambiguous': raise SystemExit('specification applecider is ambiguous')
+ if mode == 'wrong-resolution': sdk = Path('/wrong')
+ print(f'path+{sdk.as_uri()}#applecider@0.1.0')
+elif label == 'tree':
+ app = f'0applecider-cli v0.1.0 ({root})'
+ if mode == 'wrong-root-path': app = '0applecider-cli v0.1.0 (/wrong)'
+ if mode == 'wrong-root': app = f'0other v0.1.0 ({root})'
+ print(app)
+ if mode == 'extra-root': print(app)
+ print('1futures v0.3.34')
+ if mode == 'wrong-path': sdk = Path('/wrong')
+ edge = f'1applecider v0.1.0 ({sdk})'
+ if mode == 'wrong-version': edge = f'1applecider v0.2.0 ({sdk})'
+ if mode != 'dev-only': print(edge)
+ if mode == 'duplicate-sdk': print(edge)
 elif label == 'build':
  if not target.is_relative_to(parent) or target.exists() or target == Path(os.environ['CALLER_TARGET']):
   raise SystemExit('Build target must be fresh and private')
@@ -139,11 +159,25 @@ class ReplayControls(unittest.TestCase):
         fixtures = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
                     for p in (ROOT/'tests/fixtures').rglob('*') if p.is_file()}
         fixtures['acceptance/g4.rs'] = hashlib.sha256((ROOT/'acceptance/g4.rs').read_bytes()).hexdigest()
-        steps = ['resolution', *SUITES, 'build', 'g4-list', 'g4']
-        cases = {'ok': steps, 'wrong-resolution': ['resolution']}
-        for suite in [*SUITES, 'build', 'g4-list', 'g4', 'resolution']:
+        steps = ['resolution', 'tree', *SUITES, 'build', 'g4-list', 'g4']
+        cases = {'ok': steps, 'ambiguous': ['resolution']}
+        diagnostics = {
+            'wrong-resolution': 'Unexpected SDK resolution',
+            'resolution-empty': 'Unexpected SDK resolution',
+            'tree-empty': 'Unexpected CLI root',
+            'wrong-root-path': 'Unexpected CLI root',
+            'wrong-root': 'Unexpected CLI root',
+            'extra-root': 'Unexpected CLI root',
+            'dev-only': 'Unexpected direct SDK',
+            'wrong-version': 'Unexpected direct SDK',
+            'wrong-path': 'Unexpected direct SDK',
+            'duplicate-sdk': 'Unexpected direct SDK',
+        }
+        for case in diagnostics:
+            cases[case] = ['resolution'] if case in ['wrong-resolution','resolution-empty'] else steps[:2]
+        for suite in steps:
             for mode in (['empty', 'partial', 'fail'] if suite.startswith('g4') else
-                         ['fail'] if suite in ['build', 'resolution'] else ['empty', 'fail']):
+                         ['fail'] if suite in ['build', 'resolution', 'tree'] else ['empty', 'fail']):
                 cases[suite+'-'+mode] = steps[:steps.index(suite)+1]
         for mode in ['stale-binary','missing-binary','no-executable','outside-artifact',
                      'no-artifact','duplicate-artifact','script-output']:
@@ -174,6 +208,9 @@ class ReplayControls(unittest.TestCase):
             sentinel.parent.mkdir(parents=True)
             sentinel.write_text('caller artifact, preserve')
             sentinel.chmod(0o755)
+            config = work/'config'
+            config.mkdir()
+            (config/'config.toml').write_text('build.target = "custom-triple"')
             calls = work/'calls'
             env = dict(os.environ, PATH=str(work)+os.pathsep+os.environ['PATH'],
                        CALLS=str(calls), SDK=str(sdk), PIN=PIN, APP=APP,
@@ -186,12 +223,16 @@ class ReplayControls(unittest.TestCase):
             def run(case, command, expected, replay=True, clear_temp=False):
                 calls.write_text('')
                 current = dict(env, CASE=case, REPLAY='1' if replay else '0')
+                current.pop('CARGO_BUILD_TARGET', None)
+                if case == 'custom-config': current['CARGO_HOME'] = str(config)
                 if case == 'custom-target': current['CARGO_BUILD_TARGET'] = 'custom-triple'
                 if clear_temp:
                     for name in ['TMPDIR','TMP','TEMP']: current.pop(name, None)
                 result = subprocess.run(command, env=current, capture_output=True, timeout=30)
                 self.assertEqual(result.returncode == 0, case in successes, result.stdout+result.stderr)
                 self.assertEqual(calls.read_text().splitlines(), expected)
+                if case in diagnostics:
+                    self.assertIn(diagnostics[case], result.stderr.decode())
                 self.assertEqual(sentinel.read_text(), 'caller artifact, preserve')
             for case, expected in cases.items():
                 with self.subTest(replay=case):

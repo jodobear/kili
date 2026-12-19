@@ -1,3 +1,4 @@
+use super::super::tests::job_closed;
 use super::*;
 use crate::process_test::GuardedSpawn;
 use futures::FutureExt;
@@ -224,6 +225,7 @@ impl Trial {
         .unwrap();
         let event = draft(&originals(&fixture()).to_string().into_bytes()).unwrap();
         store(&opts, Some(event)).unwrap();
+        job_closed().await;
         let opts = options(
             &[
                 "run",
@@ -261,6 +263,49 @@ impl Trial {
         assert!(job.row("show")["event"].is_null());
     }
 }
+// Own the injected endpoints until dispatch returns. An early refusal can
+// leave both in Execution. Check the cause before a joined host waits for EOF.
+async fn dispatch_signer(
+    opts: &Options,
+    mut execution: Execution,
+    expected_stage: Stage,
+    expected_error: Option<&str>,
+) -> Result<Value> {
+    let reached = Rc::new(Cell::new(false));
+    let hit = reached.clone();
+    let mut checkpoint = execution.checkpoint.take();
+    execution.checkpoint = Some(Box::new(move |stage| {
+        let outcome = checkpoint.as_mut().map_or(Ok(()), |run| run(stage));
+        if stage == expected_stage {
+            if matches!(stage, Stage::SignClaimCommit(_) | Stage::SignSaveCommit(_)) {
+                assert_eq!(outcome, Err("storage-failed"), "fault missed at {stage:?}");
+            }
+            hit.set(true);
+        }
+        outcome
+    }));
+    let result = dispatch_with(opts, &mut execution).await;
+    assert_eq!(
+        result.as_ref().err().copied(),
+        expected_error,
+        "{expected_stage:?}"
+    );
+    assert!(
+        reached.get(),
+        "missed {expected_stage:?}, dispatch returned {result:?}"
+    );
+    if let Ok(row) = &result {
+        assert_eq!(row["attempts"][0]["outcome"], "accepted");
+    }
+    assert_eq!(
+        execution.signer_pipes.is_some(),
+        expected_stage == Stage::BeforeLock
+    );
+    drop(execution);
+    job_closed().await;
+    result
+}
+
 #[tokio::test]
 async fn owner_claim_sync_failures_never_request_or_reserve() {
     for fault in [
@@ -272,7 +317,7 @@ async fn owner_claim_sync_failures_never_request_or_reserve() {
         let trial = Trial::new().await;
         lifecycle_guard(&trial.peer, async {
             let (pipes, mut request, _reply) = pipes();
-            let mut execution = Execution {
+            let execution = Execution {
                 signer_pipes: Some(pipes),
                 clock: Some(Box::new(|| Ok(60))),
                 checkpoint: Some(Box::new(move |stage| {
@@ -284,10 +329,14 @@ async fn owner_claim_sync_failures_never_request_or_reserve() {
                 })),
                 ..Default::default()
             };
-            assert_eq!(
-                dispatch_with(&trial.opts, &mut execution).await.err(),
-                Some("storage-failed")
-            );
+            dispatch_signer(
+                &trial.opts,
+                execution,
+                Stage::SignClaimCommit(fault),
+                Some("storage-failed"),
+            )
+            .await
+            .unwrap_err();
             let mut bytes = Vec::new();
             drain_pipe(&mut request, &mut bytes).await.unwrap();
             assert!(bytes.is_empty());
@@ -352,7 +401,7 @@ async fn owner_post_claim_sync_window_permission_identity_matrix() {
                 _ => "storage-failed",
             };
             let (pipes, mut request, _reply) = pipes();
-            let mut execution = Execution {
+            let execution = Execution {
                 post_claim_options: if case.starts_with("grant-") {
                     Some(Box::new(move |opts| match case {
                         "grant-key" => opts.signer.as_mut().unwrap().key = "0".repeat(64),
@@ -418,7 +467,14 @@ async fn owner_post_claim_sync_window_permission_identity_matrix() {
                 })),
                 ..Default::default()
             };
-            let result = dispatch_with(&trial.opts, &mut execution).await;
+            dispatch_signer(
+                &trial.opts,
+                execution,
+                Stage::SignClaimDurable,
+                Some(expected),
+            )
+            .await
+            .unwrap_err();
             let mut bytes = Vec::new();
             drain_pipe(&mut request, &mut bytes).await.unwrap();
             assert!(
@@ -427,7 +483,6 @@ async fn owner_post_claim_sync_window_permission_identity_matrix() {
                 bytes.len(),
                 String::from_utf8_lossy(&bytes)
             );
-            assert_eq!(result.err(), Some(expected), "{case}");
             assert!(
                 tokio::time::timeout(Duration::from_millis(10), trial.peer.accept())
                     .await
@@ -476,33 +531,84 @@ async fn owner_post_claim_sync_window_permission_identity_matrix() {
         retire_trial(trial).await;
     }
 }
+fn expected_request(peer: &tokio::net::TcpListener) -> String {
+    let event = fixture();
+    let expected = json!({
+        "type": "sign-request", "version": 1, "correlation": "a".repeat(64),
+        "mode": "sign-later", "id": event.id, "pubkey": event.pubkey,
+        "draft": originals(&event), "due": 60, "expires": 120,
+        "relays": [format!("ws://{}/", peer.local_addr().unwrap())],
+    });
+    format!("{expected}\n")
+}
+
+#[tokio::test]
+#[should_panic(expected = "relay contact before signed reply")]
+async fn owner_rejects_contact_queued_while_signer_pipes_are_ready() {
+    let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (mut pipes, request, reply) = pipes();
+    pipes
+        .request
+        .write_all(expected_request(&peer).as_bytes())
+        .await
+        .unwrap();
+    drop(pipes.request);
+    request.readable().await.unwrap();
+    reply.writable().await.unwrap();
+
+    // Queue a connection without giving the reactor a turn to report it.
+    let _early =
+        std::net::TcpStream::connect_timeout(&peer.local_addr().unwrap(), Duration::from_secs(1))
+            .unwrap();
+    let result = std::panic::AssertUnwindSafe(host_reply(request, reply, &peer, true))
+        .catch_unwind()
+        .now_or_never();
+    assert_eq!(
+        drain_pipe(&mut pipes.response, &mut Vec::new())
+            .await
+            .unwrap(),
+        0
+    );
+    if let Some(Err(error)) = result {
+        std::panic::resume_unwind(error);
+    }
+}
+
 async fn host_reply(
     mut request: pipe::Receiver,
-    mut reply: pipe::Sender,
+    reply: pipe::Sender,
     peer: &tokio::net::TcpListener,
+    expect_publish: bool,
 ) {
-    let mut bytes = Vec::new();
-    loop {
-        let mut byte = [0];
-        tokio::select! {
-            _ = peer.accept() => panic!("relay contact before signed reply"),
-            n = pipe_io(request.read(&mut byte)) => { assert_eq!(n.unwrap(),1); bytes.push(byte[0]); },
-        }
-        if bytes.ends_with(b"\n") {
-            break;
-        }
+    let expected = expected_request(peer);
+    let mut bytes = vec![0; expected.len()];
+    tokio::select! {
+        biased;
+        _ = peer.accept() => panic!("relay contact before signed reply"),
+        () = async {
+            pipe_io(request.read_exact(&mut bytes)).await.unwrap();
+            assert_eq!(bytes, expected.as_bytes());
+            let signed = response();
+            let listener = std::net::TcpListener::from(peer.as_fd().try_clone_to_owned().unwrap());
+            reply.writable().await.unwrap();
+            crate::process_test::assert_no_pending_contact(&listener, "relay contact before signed reply");
+            assert_eq!(reply.try_write(&signed).unwrap(), signed.len());
+        } => {}
     }
-    let value: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(value["type"], "sign-request");
-    assert_eq!(value["id"], fixture().id);
-    assert_eq!(value["draft"], originals(&fixture()));
-    assert_eq!(value["due"], 60);
-    assert_eq!(value["expires"], 120);
-    reply.write_all(&response()).await.unwrap();
     drop(reply);
-    let mut remaining = Vec::new();
-    drain_pipe(&mut request, &mut remaining).await.unwrap();
-    assert!(remaining.is_empty(), "exactly one request");
+    // A duplicate request writer can outlive publication. EOF still has to arrive.
+    tokio::join!(
+        async {
+            let mut remaining = Vec::new();
+            drain_pipe(&mut request, &mut remaining).await.unwrap();
+            assert!(remaining.is_empty(), "exactly one request");
+        },
+        async {
+            if expect_publish {
+                accepted(peer).await;
+            }
+        }
+    );
 }
 async fn accepted(peer: &tokio::net::TcpListener) {
     use futures::{SinkExt, StreamExt};
@@ -537,51 +643,56 @@ async fn owner_signed_save_faults_precede_every_reservation() {
     ] {
         let trial = Trial::new().await;
         lifecycle_guard(&trial.peer, async {
-        let (pipes, request, reply) = pipes();
-        let mut execution = Execution {
-            signer_pipes: Some(pipes),
-            clock: Some(Box::new(|| Ok(60))),
-            checkpoint: Some(Box::new(move |stage| {
-                if stage == Stage::SignSaveCommit(fault) {
-                    Err("storage-failed")
-                } else {
-                    Ok(())
+            let (pipes, request, reply) = pipes();
+            let execution = Execution {
+                signer_pipes: Some(pipes),
+                clock: Some(Box::new(|| Ok(60))),
+                checkpoint: Some(Box::new(move |stage| {
+                    if stage == Stage::SignSaveCommit(fault) {
+                        Err("storage-failed")
+                    } else {
+                        Ok(())
+                    }
+                })),
+                ..Default::default()
+            };
+            let dispatch = dispatch_signer(
+                &trial.opts, execution, Stage::SignSaveCommit(fault), Some("storage-failed")
+            );
+            let host = host_reply(request, reply, &trial.peer, false);
+            let (result, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+                tokio::select! {
+                    _ = trial.peer.accept() => panic!("forbidden relay contact before durable signed result"),
+                    result = async { tokio::join!(dispatch, host) } => result,
                 }
-            })),
-            ..Default::default()
-        };
-        let (result, ()) = tokio::time::timeout(Duration::from_secs(3), async {
-            tokio::select! {
-                _ = trial.peer.accept() => panic!("forbidden relay contact before durable signed result"),
-                result = async { tokio::join!(dispatch_with(&trial.opts, &mut execution), host_reply(request, reply, &trial.peer)) } => result,
-            }
-        })
-        .await
-        .unwrap();
-        assert_eq!(result.err(), Some("storage-failed"));
-        let job = Job::read(&trial.opts.job).unwrap();
-        assert_eq!(job.state, "consumed");
-        assert!(job.attempts.is_none());
-        assert_eq!(
-            job.deferred.as_ref().unwrap().signer,
-            if fault == CommitStage::DirectorySync {
-                "signed"
-            } else {
-                "unknown"
-            }
-        );
-        assert_eq!(
-            dispatch_with(&trial.opts, &mut Execution::default())
-                .await
-                .err(),
-            Some("already-consumed")
-        );
-        assert!(
-            tokio::time::timeout(Duration::from_millis(10), trial.peer.accept())
-                .await
-                .is_err()
-        );
-        fault_recovery(&trial).await;
+            })
+            .await
+            .unwrap();
+            assert_eq!(result.err(), Some("storage-failed"));
+            let job = Job::read(&trial.opts.job).unwrap();
+            assert_eq!(job.state, "consumed");
+            assert!(job.attempts.is_none());
+            assert_eq!(
+                job.deferred.as_ref().unwrap().signer,
+                if fault == CommitStage::DirectorySync {
+                    "signed"
+                } else {
+                    "unknown"
+                }
+            );
+            assert_eq!(
+                dispatch_with(&trial.opts, &mut Execution::default())
+                    .await
+                    .err(),
+                Some("already-consumed")
+            );
+            assert!(
+                tokio::time::timeout(Duration::from_millis(10), trial.peer.accept())
+                    .await
+                    .is_err()
+            );
+            job_closed().await;
+            fault_recovery(&trial).await;
         }).await;
         retire_trial(trial).await;
     }
@@ -615,7 +726,7 @@ async fn owner_after_reply_and_signed_sync_wall_stop_permission_matrix() {
                 .boxed()
                 .shared();
                 let path = trial.opts.job.clone();
-                let mut execution = Execution {
+                let execution = Execution {
                     signer_pipes: Some(pipes),
                     stop: Some(stop_signal),
                     clock: Some(Box::new(move || time.get())),
@@ -639,15 +750,22 @@ async fn owner_after_reply_and_signed_sync_wall_stop_permission_matrix() {
                     })),
                     ..Default::default()
                 };
-                let positive = matches!(case, "due" | "last-valid");
-                let server = async {
-                    host_reply(request, reply, &trial.peer).await;
-                    if positive {
-                        accepted(&trial.peer).await;
-                    }
+                let expected = match case {
+                    "due" | "last-valid" => None,
+                    "backward" => Some("not-due"),
+                    "expiry" => Some("expired"),
+                    "stop" => Some("interrupted"),
+                    "permission" => Some("invalid-policy"),
+                    "clock-error" => Some("storage-failed"),
+                    _ => unreachable!(),
                 };
+                let positive = expected.is_none();
+                let server = host_reply(request, reply, &trial.peer, positive);
                 let (result, ()) = tokio::time::timeout(Duration::from_secs(4), async {
-                    tokio::join!(dispatch_with(&trial.opts, &mut execution), server)
+                    tokio::join!(
+                        dispatch_signer(&trial.opts, execution, barrier, expected),
+                        server
+                    )
                 })
                 .await
                 .unwrap();
@@ -658,16 +776,6 @@ async fn owner_after_reply_and_signed_sync_wall_stop_permission_matrix() {
                     assert_eq!(job.state, "attempted");
                     assert_eq!(job.row("show")["event"], json!(fixture()));
                 } else {
-                    assert_eq!(
-                        result.err(),
-                        Some(match case {
-                            "backward" => "not-due",
-                            "expiry" => "expired",
-                            "stop" => "interrupted",
-                            "permission" => "invalid-policy",
-                            _ => "storage-failed",
-                        })
-                    );
                     assert_eq!(job.state, "consumed");
                     assert!(job.attempts.is_none());
                     assert_eq!(
@@ -690,6 +798,7 @@ async fn owner_after_reply_and_signed_sync_wall_stop_permission_matrix() {
                         .err(),
                     Some("already-consumed")
                 );
+                job_closed().await;
                 let snapshot = Job::read(&trial.opts.job).unwrap().row("show");
                 let bytes = fs::read(trial.opts.job.join("state.json")).unwrap();
                 lifecycle_guard(&trial.peer, async {
@@ -856,7 +965,7 @@ async fn fresh(path: &Path, mode: &str) -> Value {
     fresh_status(path, mode, if mode == "show" { 0 } else { 1 }).await
 }
 async fn fresh_status(path: &Path, mode: &str, expected_exit: i32) -> Value {
-    let mut process = child(path, mode).guarded_spawn().unwrap();
+    let (mut process, _startup) = child(path, mode).guarded_spawn().await.unwrap();
     drop(process.stdin.take());
     let out = tokio::time::timeout(Duration::from_secs(3), process.wait_with_output())
         .await
@@ -906,14 +1015,7 @@ async fn retire_trial(trial: Trial) {
             .is_err(),
         "queued late contact"
     );
-    let addr = trial.peer.local_addr().unwrap();
-    crate::process_test::retire(|| {
-        drop(trial);
-        assert!(
-            std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err(),
-            "listener survived teardown"
-        );
-    });
+    crate::process_test::retire_peers(vec![trial.peer]).await;
 }
 async fn fault_recovery(trial: &Trial) {
     let expected = Job::read(&trial.opts.job).unwrap();
@@ -948,8 +1050,8 @@ async fn owner_actual_sigkill_claim_reply_signed_recovery_no_repeat() {
     for mode in ["claim", "reply", "signed", "reserved", "ack"] {
         let trial = Trial::new().await;
         let case_work = async {
-            let mut process = child(&trial.opts.job, mode).guarded_spawn().unwrap();
-            let pid = process.id().unwrap();
+            let (mut process, startup) =
+                child(&trial.opts.job, mode).guarded_spawn().await.unwrap();
             let mut stderr = tokio::io::BufReader::new(process.stderr.take().unwrap());
             let mut stdout = tokio::io::BufReader::new(process.stdout.take().unwrap());
             if mode != "claim" {
@@ -987,14 +1089,8 @@ async fn owner_actual_sigkill_claim_reply_signed_recovery_no_repeat() {
             tokio::time::timeout(Duration::from_secs(3), barrier(&mut stderr))
                 .await
                 .unwrap();
-            assert!(
-                tokio::process::Command::new("kill")
-                    .args(["-KILL", &pid.to_string()])
-                    .guarded_status()
-                    .await
-                    .unwrap()
-                    .success()
-            );
+            drop(startup);
+            process.start_kill().unwrap();
             let status = tokio::time::timeout(Duration::from_secs(3), process.wait())
                 .await
                 .unwrap()
@@ -1072,15 +1168,17 @@ async fn owner_actual_sigkill_claim_reply_signed_recovery_no_repeat() {
 async fn owner_simultaneous_initial_executors_one_prompt_and_nonblocking_loser() {
     for (reverse, expire) in [(false, false), (true, false), (false, true), (true, true)] {
         let trial = Trial::new().await;
-        let mut a = child(&trial.opts.job, "race").guarded_spawn().unwrap();
-        let mut b = child(&trial.opts.job, "race")
-            .env("G4_TEST_CORRELATION", "b".repeat(64))
-            .guarded_spawn()
-            .unwrap();
-        let mut ae = tokio::io::BufReader::new(a.stderr.take().unwrap());
-        let mut be = tokio::io::BufReader::new(b.stderr.take().unwrap());
-        tokio::time::timeout(Duration::from_secs(3), async {
-            tokio::join!(barrier(&mut ae), barrier(&mut be));
+        // Each child can reach its own barrier while retirement is queued.
+        let start = async |mut cmd: tokio::process::Command| {
+            let (mut process, _startup) = cmd.guarded_spawn().await.unwrap();
+            let mut stderr = tokio::io::BufReader::new(process.stderr.take().unwrap());
+            barrier(&mut stderr).await;
+            (process, stderr)
+        };
+        let mut second = child(&trial.opts.job, "race");
+        second.env("G4_TEST_CORRELATION", "b".repeat(64));
+        let ((mut a, _ae), (mut b, _be)) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(start(child(&trial.opts.job, "race")), start(second))
         })
         .await
         .unwrap();
@@ -1225,12 +1323,23 @@ async fn adapter_invalid_complete_frame_terminal_before_eof() {
 
 #[tokio::test]
 async fn owner_positive_observes_signed_snapshot_before_first_reservation() {
+    signed_snapshot(false).await;
+}
+
+#[tokio::test]
+async fn owner_ack_while_request_writer_remains_open() {
+    signed_snapshot(true).await;
+}
+
+async fn signed_snapshot(hold_writer: bool) {
     let trial = Trial::new().await;
     let (pipes, request, reply) = pipes();
+    let duplicate = pipes.request.as_fd().try_clone_to_owned().unwrap();
+    let writer = hold_writer.then_some(duplicate);
     let observed = Rc::new(std::cell::RefCell::new(Vec::new()));
     let seen = observed.clone();
     let path = trial.opts.job.clone();
-    let mut execution = Execution {
+    let execution = Execution {
         signer_pipes: Some(pipes),
         clock: Some(Box::new(|| Ok(60))),
         checkpoint: Some(Box::new(move |stage| {
@@ -1258,10 +1367,15 @@ async fn owner_positive_observes_signed_snapshot_before_first_reservation() {
         ..Default::default()
     };
     let (result, ()) = tokio::time::timeout(Duration::from_secs(3), async {
-        tokio::join!(dispatch_with(&trial.opts, &mut execution), async {
-            host_reply(request, reply, &trial.peer).await;
-            accepted(&trial.peer).await;
-        })
+        tokio::join!(
+            async {
+                let result =
+                    dispatch_signer(&trial.opts, execution, Stage::PeerDurable(0), None).await;
+                drop(writer);
+                result
+            },
+            host_reply(request, reply, &trial.peer, true)
+        )
     })
     .await
     .unwrap();
@@ -1315,7 +1429,7 @@ async fn owner_post_claim_backward_window_never_emits_prompt() {
         let (pipes, mut request, _reply) = pipes();
         let time = Rc::new(Cell::new(60));
         let changed = time.clone();
-        let mut execution = Execution {
+        let execution = Execution {
             signer_pipes: Some(pipes),
             clock: Some(Box::new(move || Ok(time.get()))),
             checkpoint: Some(Box::new(move |stage| {
@@ -1326,7 +1440,14 @@ async fn owner_post_claim_backward_window_never_emits_prompt() {
             })),
             ..Default::default()
         };
-        let result = dispatch_with(&trial.opts, &mut execution).await;
+        dispatch_signer(
+            &trial.opts,
+            execution,
+            Stage::SignClaimDurable,
+            Some("not-due"),
+        )
+        .await
+        .unwrap_err();
         let mut bytes = Vec::new();
         drain_pipe(&mut request, &mut bytes).await.unwrap();
         assert!(
@@ -1335,7 +1456,6 @@ async fn owner_post_claim_backward_window_never_emits_prompt() {
             bytes.len(),
             String::from_utf8_lossy(&bytes)
         );
-        assert_eq!(result.err(), Some("not-due"));
         trial.snapshot("consumed", "unknown");
         assert_eq!(fresh(&trial.opts.job, "show").await["attempts"], json!([]));
         for action in ["run", "cancel"] {
@@ -1460,11 +1580,9 @@ async fn owner_finish_same_poll_deadline_crossing_never_authorizes() {
             assert_eq!(stored.state, "consumed");
             assert_eq!(stored.deferred.as_ref().unwrap().signer, "failed");
             assert_eq!(stored.row("show")["signer_error"], "signer-timeout");
-            let mut rest = Vec::new();
-            drain_pipe(&mut request, &mut rest).await.unwrap();
-            assert!(rest.is_empty());
+            drain_after_protocol(&mut request).await;
+            job_closed().await;
             let before = fs::read(trial.opts.job.join("state.json")).unwrap();
-            tokio::time::resume();
             let recovered = fresh(&trial.opts.job, "show").await;
             assert_eq!(recovered, stored.row("show"));
             for action in ["run", "cancel"] {
@@ -1561,11 +1679,9 @@ async fn owner_stop_during_ready_reply_poll_refuses_signed_save() {
             Some("interrupted")
         );
         drop(future);
-        let mut rest = Vec::new();
-        drain_pipe(&mut request, &mut rest).await.unwrap();
-        assert!(rest.is_empty());
+        drain_after_protocol(&mut request).await;
         trial.snapshot("consumed", "unknown");
-        tokio::time::resume();
+        job_closed().await;
         lifecycle_guard(&trial.peer, async {
             assert_eq!(fresh(&trial.opts.job, "show").await["event"], Value::Null);
             for action in ["run", "cancel"] {
@@ -1616,4 +1732,101 @@ async fn ready_at_current_instant<F: std::future::Future>(
         tokio::task::yield_now().await;
     }
     panic!("owned pipe work did not become ready at controlled instant");
+}
+
+async fn drain_after_protocol(request: &mut pipe::Receiver) {
+    tokio::time::resume();
+    let mut rest = Vec::new();
+    drain_pipe(request, &mut rest).await.unwrap();
+    assert!(rest.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn protocol_eof_waits_for_delayed_writer_on_real_clock() {
+    let (pipes, mut request, _reply) = pipes();
+    let writer = pipes.request.as_fd().try_clone_to_owned().unwrap();
+    drop(pipes);
+    let mut drain = Box::pin(drain_after_protocol(&mut request));
+    assert!(drain.as_mut().now_or_never().is_none());
+    // A second pause panics if the drain still runs on protocol time.
+    tokio::time::pause();
+    tokio::time::resume();
+    drop(writer);
+    drain.await;
+}
+
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "owned pipe EOF deadline")]
+async fn protocol_eof_rejects_retained_writer() {
+    let (pipes, mut request, _reply) = pipes();
+    drain_after_protocol(&mut request).await;
+    drop(pipes);
+}
+
+#[tokio::test]
+async fn creation_lock_refusal_and_claim_fault_have_distinct_stages() {
+    let (trial, observed) = crate::process_test::probe_retirement(Trial::new()).await;
+    assert!(observed, "creation skipped job close wait");
+    let lock = private_dir(&trial.opts.job).unwrap();
+    lock.try_lock().unwrap();
+    let retained = lock.try_clone().unwrap();
+    drop(lock);
+    let original = fs::read(trial.opts.job.join("state.json")).unwrap();
+    lifecycle_guard(&trial.peer, async {
+        for held in [true, false] {
+            if !held {
+                retained.unlock().unwrap();
+            }
+            let (pipes, mut request, _reply) = pipes();
+            let reached = Rc::new(Cell::new(false));
+            let hit = reached.clone();
+            let execution = Execution {
+                signer_pipes: Some(pipes),
+                clock: Some(Box::new(|| Ok(60))),
+                checkpoint: Some(Box::new(move |stage| {
+                    if stage == Stage::SignClaimCommit(CommitStage::Write) {
+                        hit.set(true);
+                        return Err("storage-failed");
+                    }
+                    Ok(())
+                })),
+                ..Default::default()
+            };
+            let stage = if held {
+                Stage::BeforeLock
+            } else {
+                Stage::SignClaimCommit(CommitStage::Write)
+            };
+            let (result, observed) = crate::process_test::probe_retirement(dispatch_signer(
+                &trial.opts,
+                execution,
+                stage,
+                Some("storage-failed"),
+            ))
+            .await;
+            result.unwrap_err();
+            assert!(observed, "signer dispatch skipped job close wait");
+            assert_eq!(reached.get(), !held);
+            let mut bytes = Vec::new();
+            assert_eq!(drain_pipe(&mut request, &mut bytes).await.unwrap(), 0);
+            assert_eq!(
+                fs::read(trial.opts.job.join("state.json")).unwrap(),
+                original
+            );
+            trial.snapshot("scheduled", "unrequested");
+        }
+    })
+    .await;
+    retire_trial(trial).await;
+}
+
+#[tokio::test]
+#[should_panic(expected = "queued late contact")]
+async fn trial_detects_contact_while_retirement_queued() {
+    let trial = Trial::new().await;
+    crate::process_test::contact_while_queued(
+        trial.peer.local_addr().unwrap(),
+        retire_trial(trial),
+    )
+    .await;
 }
