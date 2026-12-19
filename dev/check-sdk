@@ -58,3 +58,8 @@ done
 cargo test --locked --offline --bin applecider-cli | tee "$work/results-unit"
 grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$work/results-unit" ||
   { echo "No unit tests passed" >&2; exit 1; }
+# Keep the original nine gates above; add default deferred-process and frozen G4.
+cargo test --locked --offline --test deferred_process -- --test-threads=1 | tee "$work/results-deferred_process"
+grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$work/results-deferred_process" ||
+  { echo "No deferred_process tests passed" >&2; exit 1; }
+dev/check-g4-suite
