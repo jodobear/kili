@@ -624,3 +624,6 @@ async fn received_then_silent_until_timeout_is_unknown_without_retry() {
 async fn wrong_id_and_malformed_ack_then_silence_never_accept() {
     silent_or_dirty_ack(true).await;
 }
+
+#[path = "../acceptance/g3.rs"]
+mod g3;

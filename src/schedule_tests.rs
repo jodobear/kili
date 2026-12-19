@@ -26,6 +26,7 @@ fn job() -> Job {
         relays: vec!["ws://127.0.0.1/".into()],
         state: "cancelled".into(),
         attempt: None,
+        attempts: None,
         event: checked_event(fixture["fixtures"][0].to_string().as_bytes()).unwrap(),
     }
 }
@@ -129,13 +130,14 @@ async fn exact_window_edges_rechecked_after_selection_and_durable_start() {
             let clock = Rc::new(Cell::new(60));
             let changed = clock.clone();
             let mut execution = Execution {
-                clock: Some(Box::new(move || clock.get())),
+                clock: Some(Box::new(move || Ok(clock.get()))),
                 checkpoint: Some(Box::new(move |at| {
                     if at == stage {
                         changed.set(time);
                     }
                     Ok(())
                 })),
+                ..Default::default()
             };
             let original = Job::read(&opts.job).unwrap().bytes().unwrap();
             let peer = async {

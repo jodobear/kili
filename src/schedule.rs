@@ -1,4 +1,4 @@
-//! Linux private schedule storage and explicit single-destination execution.
+//! Linux private schedule storage and explicit foreground execution.
 use applecider::{Event, VerifiedEvent, relay::ClientMessage};
 use serde_json::{Value, json};
 use std::{
@@ -12,6 +12,7 @@ use tokio::io::AsyncReadExt;
 type Result<T> = std::result::Result<T, &'static str>;
 const LIMIT: usize = 65536;
 const STORED_LIMIT: u64 = 524288;
+const MULTI_LIMIT: u64 = 4 * 1024 * 1024;
 // Linux O_NOFOLLOW | O_NONBLOCK. Check type before open too: FIFOs never wait.
 const FILE_FLAGS: i32 = 0x20000 | 0x800;
 const DIR_FLAGS: i32 = FILE_FLAGS | 0x10000;
@@ -111,7 +112,7 @@ fn options(args: &[String]) -> Result<Options> {
             return Err("invalid-arguments");
         }
         let n = decimal(timeout.ok_or("invalid-arguments")?)?;
-        if n == 0 || n > 60000 || urls.len() != 1 {
+        if n == 0 || n > 60000 {
             return Err("invalid-policy");
         }
         n
@@ -187,10 +188,26 @@ struct Job {
     state: String,
     event: Event,
     attempt: Option<Attempt>,
+    attempts: Option<Vec<Attempt>>,
 }
 impl Job {
     fn bytes(&self) -> Result<Vec<u8>> {
         let event = serde_json::to_string(&self.event).map_err(|_| "storage-failed")?;
+        if let Some(attempts) = &self.attempts {
+            return serde_json::to_vec(&(
+                3u8,
+                self.due,
+                self.expires,
+                &self.relays,
+                &self.state,
+                event,
+                attempts
+                    .iter()
+                    .map(|a| (&a.outcome, &a.message))
+                    .collect::<Vec<_>>(),
+            ))
+            .map_err(|_| "storage-failed");
+        }
         if let Some(attempt) = &self.attempt {
             return serde_json::to_vec(&(
                 2u8,
@@ -216,7 +233,7 @@ impl Job {
     fn read(path: &Path) -> Result<Self> {
         let state = path.join("state.json");
         let meta = fs::symlink_metadata(&state).map_err(|_| "invalid-job")?;
-        if !meta.is_file() || meta.mode() & 0o077 != 0 || meta.len() > STORED_LIMIT {
+        if !meta.is_file() || meta.mode() & 0o077 != 0 || meta.len() > MULTI_LIMIT {
             return Err("invalid-job");
         }
         let file = OpenOptions::new()
@@ -225,14 +242,39 @@ impl Job {
             .open(state)
             .map_err(|_| "invalid-job")?;
         let mut bytes = Vec::new();
-        file.take(STORED_LIMIT + 1)
+        file.take(MULTI_LIMIT + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| "invalid-job")?;
-        if bytes.len() as u64 > STORED_LIMIT {
+        if bytes.len() as u64 > MULTI_LIMIT {
             return Err("invalid-job");
         }
         let value: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid-job")?;
         let array = value.as_array().ok_or("invalid-job")?;
+        let attempts = if array.len() == 7 && array[0] == 3 {
+            let entries: Vec<(String, Option<String>)> =
+                serde_json::from_value(array[6].clone()).map_err(|_| "invalid-job")?;
+            let mut unstarted = false;
+            let mut attempts = Vec::new();
+            for (outcome, message) in entries {
+                if !matches!(
+                    outcome.as_str(),
+                    "accepted" | "rejected" | "unknown" | "unsent" | "unstarted"
+                ) || (matches!(outcome.as_str(), "accepted" | "rejected") != message.is_some())
+                    || (unstarted && outcome != "unstarted")
+                    || message.as_ref().is_some_and(|s| s.len() > LIMIT)
+                {
+                    return Err("invalid-job");
+                }
+                unstarted |= outcome == "unstarted";
+                attempts.push(Attempt { outcome, message });
+            }
+            Some(attempts)
+        } else {
+            None
+        };
+        if bytes.len() as u64 > STORED_LIMIT && attempts.is_none() {
+            return Err("invalid-job");
+        }
         let attempt = if array.len() == 7 && array[0] == 2 {
             let (outcome, message): (String, Option<String>) =
                 serde_json::from_value(array[6].clone()).map_err(|_| "invalid-job")?;
@@ -247,7 +289,7 @@ impl Job {
         } else {
             None
         };
-        let envelope = if attempt.is_some() {
+        let envelope = if attempt.is_some() || attempts.is_some() {
             Value::Array(array[..6].to_vec())
         } else {
             value
@@ -260,7 +302,13 @@ impl Job {
             String,
             String,
         ) = serde_json::from_value(envelope).map_err(|_| "invalid-job")?;
-        if (if attempt.is_some() {
+        if (if let Some(attempts) = &attempts {
+            version != 3
+                || state != "attempted"
+                || !(2..=8).contains(&relays.len())
+                || attempts.len() != relays.len()
+                || attempts.first().is_none_or(|a| a.outcome == "unstarted")
+        } else if attempt.is_some() {
             version != 2 || state != "attempted" || relays.len() != 1
         } else {
             version != 1 || !matches!(state.as_str(), "scheduled" | "cancelled")
@@ -278,6 +326,13 @@ impl Job {
             state,
             event,
             attempt,
+            attempts,
+        })
+    }
+    fn attempt_rows(&self) -> Option<Value> {
+        self.attempts.as_ref().map(|attempts| {
+            Value::Array(self.relays.iter().zip(attempts).map(|(relay, a)|
+            json!({"relay":relay, "outcome":a.outcome, "message":a.message})).collect())
         })
     }
     fn row(&self, action: &str) -> Value {
@@ -285,6 +340,9 @@ impl Job {
             let mut row = json!({"type":"schedule", "action":action, "state":self.state,"id":self.event.id,"due":self.due,"expires":self.expires,"relays":self.relays,"event":self.event,"error":null});
             if let Some(attempt) = &self.attempt {
                 row["attempt"] = json!({"relay":self.relays[0], "outcome":attempt.outcome, "message":attempt.message});
+            }
+            if let Some(attempts) = self.attempt_rows() {
+                row["attempts"] = attempts;
             }
             row
         } else {
@@ -304,8 +362,29 @@ fn private_dir(path: &Path) -> Result<File> {
         .map_err(|_| "storage-failed")
 }
 fn commit(path: &Path, dir: &File, job: &Job) -> Result<()> {
+    commit_with(path, dir, job, |_| Ok(()))
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CommitStage {
+    Write,
+    FileSync,
+    Rename,
+    DirectorySync,
+}
+fn commit_with(
+    path: &Path,
+    dir: &File,
+    job: &Job,
+    mut checkpoint: impl FnMut(CommitStage) -> Result<()>,
+) -> Result<()> {
     let bytes = job.bytes()?;
-    if bytes.len() as u64 > STORED_LIMIT {
+    if bytes.len() as u64
+        > if job.attempts.is_some() {
+            MULTI_LIMIT
+        } else {
+            STORED_LIMIT
+        }
+    {
         return Err("storage-failed");
     }
     // Never reuse or truncate an abandoned temporary file. Bounded reservation
@@ -323,10 +402,13 @@ fn commit(path: &Path, dir: &File, job: &Job) -> Result<()> {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(_) => return Err("storage-failed"),
         };
-        file.write_all(&bytes)
-            .and_then(|()| file.sync_all())
-            .map_err(|_| "storage-failed")?;
+        checkpoint(CommitStage::Write)?;
+        file.write_all(&bytes).map_err(|_| "storage-failed")?;
+        checkpoint(CommitStage::FileSync)?;
+        file.sync_all().map_err(|_| "storage-failed")?;
+        checkpoint(CommitStage::Rename)?;
         fs::rename(temp, path.join("state.json")).map_err(|_| "storage-failed")?;
+        checkpoint(CommitStage::DirectorySync)?;
         dir.sync_all().map_err(|_| "storage-failed")?;
         return Ok(());
     }
@@ -359,6 +441,7 @@ fn store(opts: &Options, event: Option<Event>) -> Result<Value> {
             state: "scheduled".into(),
             event,
             attempt: None,
+            attempts: None,
         };
         commit(&opts.job, &dir, &job)?;
         parent.sync_all().map_err(|_| "storage-failed")?;
@@ -375,7 +458,7 @@ fn store(opts: &Options, event: Option<Event>) -> Result<Value> {
         dir.try_lock().map_err(|_| "storage-failed")?;
         let mut job = Job::read(&opts.job)?;
         if opts.action == "cancel" {
-            if job.attempt.is_some() {
+            if job.attempt.is_some() || job.attempts.is_some() {
                 return Err("already-attempted");
             }
             if job.state != "cancelled" {
@@ -397,13 +480,13 @@ fn parent_path(opts: &Options) -> &Path {
         .unwrap_or(Path::new("."))
 }
 fn eligible(opts: &Options, job: &Job, now: u64) -> Result<()> {
-    if job.attempt.is_some() {
+    if job.attempt.is_some() || job.attempts.is_some() {
         return Err("already-attempted");
     }
     if job.state == "cancelled" {
         return Err("cancelled");
     }
-    if job.relays.len() != 1 {
+    if opts.relays.len() != job.relays.len() {
         return Err("invalid-policy");
     }
     if opts.allow_id.as_deref() != Some(job.event.id.as_str()) || opts.relays != job.relays {
@@ -442,11 +525,19 @@ enum Stage {
     Selected,
     Durable,
     Observed(&'static str),
+    PeerSelected(usize),
+    PeerDurable(usize),
+    PeerObserved(usize, &'static str),
+    PeerSaved(usize),
+    PeerCommit(usize, bool, CommitStage),
+    PeerCleanup(usize),
 }
 #[derive(Default)]
 struct Execution {
     #[cfg(test)]
-    clock: Option<Box<dyn Fn() -> u64>>,
+    stop: Option<crate::publish::Stop>,
+    #[cfg(test)]
+    clock: Option<Box<dyn Fn() -> Result<u64>>>,
     #[cfg(test)]
     checkpoint: Option<Box<dyn FnMut(Stage) -> Result<()>>>,
 }
@@ -454,7 +545,7 @@ impl Execution {
     fn now(&self) -> Result<u64> {
         #[cfg(test)]
         if let Some(clock) = &self.clock {
-            return Ok(clock());
+            return clock();
         }
         now()
     }
@@ -479,6 +570,9 @@ async fn dispatch_with(opts: &Options, execution: &mut Execution) -> Result<Valu
     dir.try_lock().map_err(|_| "storage-failed")?;
     let mut job = Job::read(&opts.job)?;
     eligible(opts, &job, execution.now()?)?;
+    if job.relays.len() > 1 {
+        return dispatch_multi(opts, execution, parent, dir, job).await;
+    }
     execution.checkpoint(Stage::Selected)?;
     let mut contact_error = None;
     let result =
@@ -526,6 +620,117 @@ async fn dispatch_with(opts: &Options, execution: &mut Execution) -> Result<Valu
         json!({"type":"schedule", "action":"run", "state":"attempted", "id":job.event.id, "relay":job.relays[0], "outcome":outcome, "message":message, "error":null}),
     )
 }
+fn check_window(job: &Job, time: u64) -> Result<()> {
+    if time < job.due {
+        return Err("not-due");
+    }
+    if time >= job.expires {
+        return Err("expired");
+    }
+    Ok(())
+}
+fn check_grant(opts: &Options, job: &Job) -> Result<()> {
+    if opts.allow_id.as_deref() != Some(job.event.id.as_str()) || opts.relays != job.relays {
+        return Err("permission-denied");
+    }
+    Ok(())
+}
+async fn dispatch_multi(
+    opts: &Options,
+    execution: &mut Execution,
+    parent: File,
+    dir: File,
+    mut job: Job,
+) -> Result<Value> {
+    // This signal future remains owned and latched through every peer and commit.
+    let stop = crate::publish::stop_signal();
+    #[cfg(test)]
+    let stop = execution.stop.clone().unwrap_or(stop);
+    let check_stop = || {
+        if crate::publish::stopped(&stop) {
+            Err("interrupted")
+        } else {
+            Ok(())
+        }
+    };
+    check_stop()?;
+    for index in 0..job.relays.len() {
+        execution.checkpoint(Stage::PeerSelected(index))?;
+        revalidate(opts, &dir, &parent, &job)?;
+        check_grant(opts, &job)?;
+        check_window(&job, execution.now()?)?;
+        check_stop()?;
+        if job.attempts.is_none() {
+            job.state = "attempted".into();
+            job.attempts = Some(
+                job.relays
+                    .iter()
+                    .map(|_| Attempt {
+                        outcome: "unstarted".into(),
+                        message: None,
+                    })
+                    .collect(),
+            );
+        }
+        job.attempts.as_mut().ok_or("storage-failed")?[index].outcome = "unknown".into();
+        commit_with(&opts.job, &dir, &job, |stage| {
+            execution.checkpoint(Stage::PeerCommit(index, false, stage))
+        })?;
+        execution.checkpoint(Stage::PeerDurable(index))?;
+        let mut contact_error = None;
+        let result = crate::publish::attempt_with_stop(
+            &job.relays[index..=index],
+            opts.timeout,
+            job.event.clone(),
+            || {
+                let result = (|| {
+                    revalidate(opts, &dir, &parent, &job)?;
+                    check_grant(opts, &job)?;
+                    check_window(&job, execution.now()?)?;
+                    check_stop()
+                })();
+                result.map_err(|error| {
+                    contact_error = Some(error);
+                    error.into()
+                })
+            },
+            stop.clone(),
+        )
+        .await
+        .map_err(|_| {
+            contact_error.unwrap_or(if crate::publish::stopped(&stop) {
+                "interrupted"
+            } else {
+                "storage-failed"
+            })
+        })?;
+        let (outcome, message) = result.reports.into_iter().next().ok_or("storage-failed")?;
+        execution.checkpoint(Stage::PeerObserved(index, outcome))?;
+        // Never overwrite a changed or untrusted snapshot, even with an observed ACK.
+        revalidate(opts, &dir, &parent, &job)?;
+        check_grant(opts, &job)?;
+        job.attempts.as_mut().ok_or("storage-failed")?[index] = Attempt {
+            outcome: outcome.into(),
+            message,
+        };
+        commit_with(&opts.job, &dir, &job, |stage| {
+            execution.checkpoint(Stage::PeerCommit(index, true, stage))
+        })?;
+        execution.checkpoint(Stage::PeerSaved(index))?;
+        execution.checkpoint(Stage::PeerCleanup(index))?;
+        if !result.shutdown_ok {
+            return Err("storage-failed");
+        }
+        if result.interrupted {
+            return Err("interrupted");
+        }
+        check_stop()?;
+        check_window(&job, execution.now()?)?;
+    }
+    Ok(
+        json!({"type":"schedule", "action":"run", "state":"attempted", "id":job.event.id, "attempts":job.attempt_rows(), "error":null}),
+    )
+}
 async fn run(args: &[String]) -> Result<Value> {
     // Complete delivery through EOF even for rejected create policy/arguments.
     // Validate without reserving any storage; report argument/policy errors first.
@@ -559,7 +764,12 @@ pub async fn execute(args: Vec<String>) -> i32 {
     };
     let (row, code) = match result {
         Ok(row) => {
-            let code = if action == "run" && row["outcome"] != "accepted" {
+            let code = if action == "run"
+                && if let Some(attempts) = row["attempts"].as_array() {
+                    attempts.iter().any(|a| a["outcome"] != "accepted")
+                } else {
+                    row["outcome"] != "accepted"
+                } {
                 1
             } else {
                 0
@@ -595,3 +805,7 @@ pub async fn execute(args: Vec<String>) -> i32 {
 #[cfg(test)]
 #[path = "schedule_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "schedule_multi_tests.rs"]
+mod multi_tests;
