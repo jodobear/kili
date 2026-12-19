@@ -234,36 +234,41 @@ async fn owner_claim_sync_failures_never_request_or_reserve() {
         CommitStage::DirectorySync,
     ] {
         let trial = Trial::new().await;
-        let (pipes, mut request, _reply) = pipes();
-        let mut execution = Execution {
-            signer_pipes: Some(pipes),
-            clock: Some(Box::new(|| Ok(60))),
-            checkpoint: Some(Box::new(move |stage| {
-                if stage == Stage::SignClaimCommit(fault) {
-                    Err("storage-failed")
-                } else {
-                    Ok(())
-                }
-            })),
-            ..Default::default()
-        };
-        assert_eq!(
-            dispatch_with(&trial.opts, &mut execution).await.err(),
-            Some("storage-failed")
-        );
-        let mut bytes = Vec::new();
-        request.read_to_end(&mut bytes).await.unwrap();
-        assert!(bytes.is_empty());
-        if fault == CommitStage::DirectorySync {
-            trial.snapshot("consumed", "unknown");
-        } else {
-            trial.snapshot("scheduled", "unrequested");
-        }
-        assert!(
-            tokio::time::timeout(Duration::from_millis(10), trial.peer.accept())
-                .await
-                .is_err()
-        );
+        lifecycle_guard(&trial.peer, async {
+            let (pipes, mut request, _reply) = pipes();
+            let mut execution = Execution {
+                signer_pipes: Some(pipes),
+                clock: Some(Box::new(|| Ok(60))),
+                checkpoint: Some(Box::new(move |stage| {
+                    if stage == Stage::SignClaimCommit(fault) {
+                        Err("storage-failed")
+                    } else {
+                        Ok(())
+                    }
+                })),
+                ..Default::default()
+            };
+            assert_eq!(
+                dispatch_with(&trial.opts, &mut execution).await.err(),
+                Some("storage-failed")
+            );
+            let mut bytes = Vec::new();
+            request.read_to_end(&mut bytes).await.unwrap();
+            assert!(bytes.is_empty());
+            if fault == CommitStage::DirectorySync {
+                trial.snapshot("consumed", "unknown");
+            } else {
+                trial.snapshot("scheduled", "unrequested");
+            }
+            assert!(
+                tokio::time::timeout(Duration::from_millis(10), trial.peer.accept())
+                    .await
+                    .is_err()
+            );
+            fault_recovery(&trial).await;
+        })
+        .await;
+        retire_trial(trial).await;
     }
 }
 #[tokio::test]
@@ -285,147 +290,154 @@ async fn owner_post_claim_sync_window_permission_identity_matrix() {
         "grant-relay",
     ] {
         let trial = Trial::new().await;
-        let time = Rc::new(Cell::new(Ok(60)));
-        let stop_cell = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let stop_reader = stop_cell.clone();
-        let stop = futures::future::poll_fn(move |_| {
-            if stop_reader.load(std::sync::atomic::Ordering::SeqCst) {
-                std::task::Poll::Ready(())
-            } else {
-                std::task::Poll::Pending
-            }
-        })
-        .boxed()
-        .shared();
-        let path = trial.opts.job.clone();
-        let root = trial.scratch.0.clone();
-        let change_time = time.clone();
-        let expected = match case {
-            "stop" => "interrupted",
-            "backward" => "not-due",
-            "expiry" => "expired",
-            "parent-permission" | "job-permission" => "invalid-policy",
-            "state-permission" | "intent" => "invalid-job",
-            "grant-key" | "grant-id" | "grant-relay" => "permission-denied",
-            _ => "storage-failed",
-        };
-        let (pipes, mut request, _reply) = pipes();
-        let mut execution = Execution {
-            post_claim_options: if case.starts_with("grant-") {
-                Some(Box::new(move |opts| match case {
-                    "grant-key" => opts.signer.as_mut().unwrap().key = "0".repeat(64),
-                    "grant-id" => opts.allow_id = Some("0".repeat(64)),
-                    "grant-relay" => opts.relays = vec!["ws://127.0.0.1:1/".into()],
-                    _ => unreachable!(),
-                }))
-            } else {
-                None
-            },
-            signer_pipes: Some(pipes),
-            stop: Some(stop),
-            clock: Some(Box::new(move || time.get())),
-            checkpoint: Some(Box::new(move |stage| {
-                if stage == Stage::SignClaimDurable {
-                    match case {
-                        "stop" => stop_cell.store(true, std::sync::atomic::Ordering::SeqCst),
-                        "backward" => change_time.set(Ok(59)),
-                        "expiry" => change_time.set(Ok(120)),
-                        "clock-error" => change_time.set(Err("storage-failed")),
-                        "parent-permission" => {
-                            fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap()
-                        }
-                        "job-permission" => {
-                            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap()
-                        }
-                        "state-permission" => fs::set_permissions(
-                            path.join("state.json"),
-                            fs::Permissions::from_mode(0o644),
-                        )
-                        .unwrap(),
-                        "parent-identity" => {
-                            fs::rename(&root, root.with_extension("held")).unwrap();
-                            DirBuilder::new().mode(0o700).create(&root).unwrap();
-                        }
-                        "job-identity" => {
-                            fs::rename(&path, path.with_extension("held")).unwrap();
-                            DirBuilder::new().mode(0o700).create(&path).unwrap();
-                        }
-                        "state-identity" => {
-                            let bytes = fs::read(path.join("state.json")).unwrap();
-                            fs::rename(path.join("state.json"), path.join("held-state")).unwrap();
-                            fs::write(path.join("state.json"), bytes).unwrap();
-                            fs::set_permissions(
-                                path.join("state.json"),
-                                fs::Permissions::from_mode(0o600),
-                            )
-                            .unwrap();
-                        }
-                        "intent" => {
-                            let mut job = Job::read(&path).unwrap();
-                            job.due = 61;
-                            commit(&path, &private_dir(&path).unwrap(), &job).unwrap();
-                        }
-                        "grant-key" | "grant-id" | "grant-relay" => (),
-                        _ => unreachable!(),
-                    }
+        lifecycle_guard(&trial.peer, async {
+            let time = Rc::new(Cell::new(Ok(60)));
+            let stop_cell = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let stop_reader = stop_cell.clone();
+            let stop = futures::future::poll_fn(move |_| {
+                if stop_reader.load(std::sync::atomic::Ordering::SeqCst) {
+                    std::task::Poll::Ready(())
+                } else {
+                    std::task::Poll::Pending
                 }
-                Ok(())
-            })),
-            ..Default::default()
-        };
-        let result = dispatch_with(&trial.opts, &mut execution).await;
-        let mut bytes = Vec::new();
-        request.read_to_end(&mut bytes).await.unwrap();
-        assert!(
-            bytes.is_empty(),
-            "no actual request byte after {case}, observed {} bytes: {}",
-            bytes.len(),
-            String::from_utf8_lossy(&bytes)
-        );
-        assert_eq!(result.err(), Some(expected), "{case}");
-        assert!(
-            tokio::time::timeout(Duration::from_millis(10), trial.peer.accept())
-                .await
-                .is_err()
-        );
-        match case {
-            "parent-identity" => {
-                fs::remove_dir(&trial.scratch.0).unwrap();
-                fs::rename(trial.scratch.0.with_extension("held"), &trial.scratch.0).unwrap();
-            }
-            "job-identity" => {
-                fs::remove_dir(&trial.opts.job).unwrap();
-                fs::rename(trial.opts.job.with_extension("held"), &trial.opts.job).unwrap();
-            }
-            _ => (),
-        }
-        for path in [&trial.scratch.0, &trial.opts.job] {
-            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
-        }
-        fs::set_permissions(
-            trial.opts.job.join("state.json"),
-            fs::Permissions::from_mode(0o600),
-        )
-        .unwrap();
-        trial.snapshot("consumed", "unknown");
-        let show = fresh(&trial.opts.job, "show").await;
-        assert_eq!(show["state"], "consumed");
-        assert_eq!(show["signer"], "unknown");
-        assert_eq!(show["event"], Value::Null);
-        assert_eq!(show["attempts"], json!([]));
-        assert_eq!(show["signer_error"], Value::Null);
-        for action in ["run", "cancel"] {
-            assert_eq!(
-                fresh(&trial.opts.job, action).await["error"],
-                "already-consumed"
+            })
+            .boxed()
+            .shared();
+            let path = trial.opts.job.clone();
+            let root = trial.scratch.0.clone();
+            let change_time = time.clone();
+            let expected = match case {
+                "stop" => "interrupted",
+                "backward" => "not-due",
+                "expiry" => "expired",
+                "parent-permission" | "job-permission" => "invalid-policy",
+                "state-permission" | "intent" => "invalid-job",
+                "grant-key" | "grant-id" | "grant-relay" => "permission-denied",
+                _ => "storage-failed",
+            };
+            let (pipes, mut request, _reply) = pipes();
+            let mut execution = Execution {
+                post_claim_options: if case.starts_with("grant-") {
+                    Some(Box::new(move |opts| match case {
+                        "grant-key" => opts.signer.as_mut().unwrap().key = "0".repeat(64),
+                        "grant-id" => opts.allow_id = Some("0".repeat(64)),
+                        "grant-relay" => opts.relays = vec!["ws://127.0.0.1:1/".into()],
+                        _ => unreachable!(),
+                    }))
+                } else {
+                    None
+                },
+                signer_pipes: Some(pipes),
+                stop: Some(stop),
+                clock: Some(Box::new(move || time.get())),
+                checkpoint: Some(Box::new(move |stage| {
+                    if stage == Stage::SignClaimDurable {
+                        match case {
+                            "stop" => stop_cell.store(true, std::sync::atomic::Ordering::SeqCst),
+                            "backward" => change_time.set(Ok(59)),
+                            "expiry" => change_time.set(Ok(120)),
+                            "clock-error" => change_time.set(Err("storage-failed")),
+                            "parent-permission" => {
+                                fs::set_permissions(&root, fs::Permissions::from_mode(0o755))
+                                    .unwrap()
+                            }
+                            "job-permission" => {
+                                fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+                                    .unwrap()
+                            }
+                            "state-permission" => fs::set_permissions(
+                                path.join("state.json"),
+                                fs::Permissions::from_mode(0o644),
+                            )
+                            .unwrap(),
+                            "parent-identity" => {
+                                fs::rename(&root, root.with_extension("held")).unwrap();
+                                DirBuilder::new().mode(0o700).create(&root).unwrap();
+                            }
+                            "job-identity" => {
+                                fs::rename(&path, path.with_extension("held")).unwrap();
+                                DirBuilder::new().mode(0o700).create(&path).unwrap();
+                            }
+                            "state-identity" => {
+                                let bytes = fs::read(path.join("state.json")).unwrap();
+                                fs::rename(path.join("state.json"), path.join("held-state"))
+                                    .unwrap();
+                                fs::write(path.join("state.json"), bytes).unwrap();
+                                fs::set_permissions(
+                                    path.join("state.json"),
+                                    fs::Permissions::from_mode(0o600),
+                                )
+                                .unwrap();
+                            }
+                            "intent" => {
+                                let mut job = Job::read(&path).unwrap();
+                                job.due = 61;
+                                commit(&path, &private_dir(&path).unwrap(), &job).unwrap();
+                            }
+                            "grant-key" | "grant-id" | "grant-relay" => (),
+                            _ => unreachable!(),
+                        }
+                    }
+                    Ok(())
+                })),
+                ..Default::default()
+            };
+            let result = dispatch_with(&trial.opts, &mut execution).await;
+            let mut bytes = Vec::new();
+            request.read_to_end(&mut bytes).await.unwrap();
+            assert!(
+                bytes.is_empty(),
+                "no actual request byte after {case}, observed {} bytes: {}",
+                bytes.len(),
+                String::from_utf8_lossy(&bytes)
             );
-        }
-        assert_eq!(
-            dispatch_with(&trial.opts, &mut Execution::default())
-                .await
-                .err(),
-            Some("already-consumed")
-        );
+            assert_eq!(result.err(), Some(expected), "{case}");
+            assert!(
+                tokio::time::timeout(Duration::from_millis(10), trial.peer.accept())
+                    .await
+                    .is_err()
+            );
+            match case {
+                "parent-identity" => {
+                    fs::remove_dir(&trial.scratch.0).unwrap();
+                    fs::rename(trial.scratch.0.with_extension("held"), &trial.scratch.0).unwrap();
+                }
+                "job-identity" => {
+                    fs::remove_dir(&trial.opts.job).unwrap();
+                    fs::rename(trial.opts.job.with_extension("held"), &trial.opts.job).unwrap();
+                }
+                _ => (),
+            }
+            for path in [&trial.scratch.0, &trial.opts.job] {
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            fs::set_permissions(
+                trial.opts.job.join("state.json"),
+                fs::Permissions::from_mode(0o600),
+            )
+            .unwrap();
+            trial.snapshot("consumed", "unknown");
+            let show = fresh(&trial.opts.job, "show").await;
+            assert_eq!(show["state"], "consumed");
+            assert_eq!(show["signer"], "unknown");
+            assert_eq!(show["event"], Value::Null);
+            assert_eq!(show["attempts"], json!([]));
+            assert_eq!(show["signer_error"], Value::Null);
+            for action in ["run", "cancel"] {
+                assert_eq!(
+                    fresh(&trial.opts.job, action).await["error"],
+                    "already-consumed"
+                );
+            }
+            assert_eq!(
+                dispatch_with(&trial.opts, &mut Execution::default())
+                    .await
+                    .err(),
+                Some("already-consumed")
+            );
+        })
+        .await;
+        retire_trial(trial).await;
     }
 }
 async fn host_reply(
@@ -488,6 +500,7 @@ async fn owner_signed_save_faults_precede_every_reservation() {
         CommitStage::DirectorySync,
     ] {
         let trial = Trial::new().await;
+        lifecycle_guard(&trial.peer, async {
         let (pipes, request, reply) = pipes();
         let mut execution = Execution {
             signer_pipes: Some(pipes),
@@ -532,6 +545,9 @@ async fn owner_signed_save_faults_precede_every_reservation() {
                 .await
                 .is_err()
         );
+        fault_recovery(&trial).await;
+        }).await;
+        retire_trial(trial).await;
     }
 }
 #[tokio::test]
@@ -669,6 +685,18 @@ fn process_child() {
         "200".into(),
     ];
     args.extend(job.relays.clone());
+    if mode == "deny-run" {
+        let at = args.iter().position(|a| a == "--allow-id").unwrap();
+        args[at + 1] = "0".repeat(64);
+        std::process::exit(runtime.block_on(execute(args)));
+    }
+    if mode == "cancel-scheduled" {
+        std::process::exit(runtime.block_on(execute(vec![
+            "cancel".into(),
+            "--job".into(),
+            job_path.to_str().unwrap().into(),
+        ])));
+    }
     if matches!(mode.as_str(), "show" | "cancel" | "run") {
         if mode != "run" {
             args = vec![mode, "--job".into(), job_path.to_str().unwrap().into()];
@@ -766,14 +794,97 @@ async fn json_line(stdout: &mut tokio::io::BufReader<tokio::process::ChildStdout
     }
 }
 async fn fresh(path: &Path, mode: &str) -> Value {
+    fresh_status(path, mode, if mode == "show" { 0 } else { 1 }).await
+}
+async fn fresh_status(path: &Path, mode: &str, expected_exit: i32) -> Value {
     let mut process = child(path, mode).spawn().unwrap();
     drop(process.stdin.take());
-    let mut stdout = tokio::io::BufReader::new(process.stdout.take().unwrap());
-    let row = json_line(&mut stdout).await;
-    let status = process.wait().await.unwrap();
-    assert_eq!(status.code(), Some(if mode == "show" { 0 } else { 1 }));
+    let out = tokio::time::timeout(Duration::from_secs(3), process.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(expected_exit));
+    assert!(out.stdout.ends_with(b"\n"));
+    let text = String::from_utf8(out.stdout).unwrap();
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        if line.starts_with('{') {
+            rows.push(serde_json::from_str::<Value>(line).unwrap());
+        } else {
+            assert!(
+                line.is_empty() || line == "running 1 test",
+                "unexpected recovery stdout: {line}"
+            );
+        }
+    }
+    assert_eq!(rows.len(), 1, "full recovery stdout: {text}");
+    let row = rows.pop().unwrap();
+    let diagnostic = if let Some(code) = row["error"].as_str() {
+        format!("applecider-cli: schedule {code}\n")
+    } else {
+        String::new()
+    };
+    assert_eq!(out.stderr, diagnostic.as_bytes());
     row
 }
+async fn lifecycle_guard<T>(
+    peer: &tokio::net::TcpListener,
+    work: impl std::future::Future<Output = T>,
+) -> T {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::select! {biased;
+            _=peer.accept()=>panic!("forbidden contact during owner/recovery lifecycle"),
+            result=work=>result,
+        }
+    })
+    .await
+    .unwrap()
+}
+async fn retire_trial(trial: Trial) {
+    assert!(
+        tokio::time::timeout(Duration::from_millis(10), trial.peer.accept())
+            .await
+            .is_err(),
+        "queued late contact"
+    );
+    let addr = trial.peer.local_addr().unwrap();
+    drop(trial);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), tokio::net::TcpStream::connect(addr))
+            .await
+            .unwrap()
+            .is_err(),
+        "listener survived teardown"
+    );
+}
+async fn fault_recovery(trial: &Trial) {
+    let expected = Job::read(&trial.opts.job).unwrap();
+    let bytes = fs::read(trial.opts.job.join("state.json")).unwrap();
+    assert_eq!(fresh(&trial.opts.job, "show").await, expected.row("show"));
+    if expected.state == "scheduled" {
+        assert_eq!(eligible(&trial.opts, &expected, 60), Ok(()));
+        assert_eq!(
+            fresh_status(&trial.opts.job, "deny-run", 2).await,
+            json!({"type":"schedule","action":"run","error":"permission-denied"})
+        );
+        assert_eq!(fs::read(trial.opts.job.join("state.json")).unwrap(), bytes);
+        let cancelled = fresh_status(&trial.opts.job, "cancel-scheduled", 0).await;
+        assert_eq!(cancelled["state"], "cancelled");
+        let shown = fresh(&trial.opts.job, "show").await;
+        assert_eq!(shown["signer"], "unrequested");
+        assert_eq!(shown["event"], Value::Null);
+        assert_eq!(shown["attempts"], json!([]));
+    } else {
+        for action in ["run", "cancel"] {
+            assert_eq!(
+                fresh(&trial.opts.job, action).await,
+                json!({"type":"schedule","action":action,"error":"already-consumed"})
+            );
+            assert_eq!(fs::read(trial.opts.job.join("state.json")).unwrap(), bytes);
+        }
+    }
+}
+
 #[tokio::test]
 async fn owner_actual_sigkill_claim_reply_signed_recovery_no_repeat() {
     for mode in ["claim", "reply", "signed", "reserved", "ack"] {
@@ -1229,6 +1340,7 @@ async fn owner_finish_same_poll_deadline_crossing_never_authorizes() {
         request.read_to_end(&mut rest).await.unwrap();
         assert!(rest.is_empty());
         let before = fs::read(trial.opts.job.join("state.json")).unwrap();
+        tokio::time::resume();
         let recovered = fresh(&trial.opts.job, "show").await;
         assert_eq!(recovered, stored.row("show"));
         for action in ["run", "cancel"] {
@@ -1239,5 +1351,6 @@ async fn owner_finish_same_poll_deadline_crossing_never_authorizes() {
         }
         assert_eq!(fs::read(trial.opts.job.join("state.json")).unwrap(), before);
         assert!(trial.peer.accept().now_or_never().is_none());
+        tokio::time::pause();
     }
 }
