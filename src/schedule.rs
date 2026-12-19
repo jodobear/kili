@@ -532,10 +532,12 @@ enum Stage {
     PeerCommit(usize, bool, CommitStage),
     PeerCleanup(usize),
 }
+#[cfg(test)]
+type PublicationProvider = Box<dyn FnMut(usize, &mut crate::publish::Publication)>;
 #[derive(Default)]
 struct Execution {
     #[cfg(test)]
-    publication: Option<Box<dyn FnMut(usize, &mut crate::publish::Publication)>>,
+    publication: Option<PublicationProvider>,
     #[cfg(test)]
     stop: Option<crate::publish::Stop>,
     #[cfg(test)]
