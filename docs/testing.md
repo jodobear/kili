@@ -30,60 +30,48 @@ Child processes use kill-on-drop on failed checks. Finite command ignores stdin.
 
 ## SDK replay
 
-`dev/check-sdk` owns replay selection and per-suite gates, including binary tests,
-serial deferred-process tests and protected default-image G4 acceptance. Read
-[runner](../dev/check-sdk) for current selections; use actual command output for
-passing counts. Feature sections below own focused tests and acceptance details.
-
-Commit CLI tests before replay; runner archives HEAD. Run current pin first,
-then reviewed candidate's full SDK SHA. Example candidate below is a local
-integration revision; select the revision under review for each new replay:
+Commit CLI changes first. The [runner](../dev/check-sdk) archives CLI HEAD and a
+local SDK commit. Set `SDK_CANDIDATE` to the reviewed SDK's full SHA. Run the
+pin first, then the candidate.
 
 ```sh
 dev/check-sdk ../rustic-applesauce b2f71b8a948208599e9f2e0fbb74ab01863a9941
-SDK_CANDIDATE=5ee20e371fcb8834c2beadfbbff8de84ab9db943
 dev/check-sdk ../rustic-applesauce "$SDK_CANDIDATE"
 ```
 
-Prior comparison revision: `59b78f4481d059bbb658b520f5ee93cf2a2bac59`.
-Actual candidate evidence requires successful replay of selected committed
-CLI/SDK pair. Mocked controls and prebuilt relay handoffs cannot establish it.
-Keep private tests/results in trusted checkout; never run unreviewed contributions
-with private sources or credentials.
+For the earlier comparison, use `59b78f4481d059bbb658b520f5ee93cf2a2bac59`.
+Use reviewed code only. Replay can access private sources. Save the command,
+printed revisions, environment and suite output privately before discarding logs.
+Mock controls and prebuilt relay checks cannot establish SDK compatibility.
 
-Runner prints app and SDK SHAs, archives both commits into temporary dirs,
-then changes only the archived SDK dependency and lock entry. Locked offline
-`cargo pkgid` requires one unambiguous SDK at the archived path. `cargo tree`
-checks the archived CLI root and its direct normal SDK dependency, including
-version and path. Cargo applies `build.target` and `CARGO_BUILD_TARGET` as for
-the suites. Cache dependencies for the selected target before offline replay.
-Unused targets need no downloads. Each locked offline suite needs a
-nonzero passing count. Failed or empty suites fail runner.
-Current app pin and either checkout stay untouched. Each replay owns its target.
-Runner uses Rust 1.100.1, two jobs and `$HOME/.cache/tmp`; cached deps required.
-Temporary replay copies removed after completion. Save command output externally
-when evidence must survive. Retain exact command, printed CLI/SDK identities,
-environment and complete suite output privately.
+Replay changes only the archived dependency and lock entry. Locked offline
+`cargo pkgid` requires one SDK at the archived path. `cargo tree` checks the CLI
+root and direct normal SDK dependency, including version and path. Cache crates
+for Cargo's selected target (`build.target` or `CARGO_BUILD_TARGET`). Unused
+targets need no downloads.
 
-Mocked rejection checks run separately, with no SDK build, network or adjacent
-SDK checkout:
+Each run uses Rust 1.100.1, two jobs and a separate target under
+`$HOME/.cache/tmp`. Temporary copies disappear on exit. Each suite needs a
+nonzero passing count. The runner selects suites, including binary tests,
+serial deferred-process tests and protected default-image G4 acceptance.
+Use command output for current counts.
+
+Run [mock controls](../dev/test-check-sdk.py) separately. No SDK checkout,
+build or network required.
 
 ```sh
 python3 -B dev/test-check-sdk.py
 python3 -O -B dev/test-check-sdk.py
 ```
 
-[Controls](../dev/test-check-sdk.py) print current replay/direct/native scenario
-totals. Strict inert Cargo/Git probes check nonempty successful suites and reject
-each empty/failing suite, incorrect archive resolution, artifact identity/layout,
-command failures and invalid G4 selection/results. Private temp roots, caller
-sentinel preservation, native empty/ignored-only rejection and legitimate
-ignored-helper success remain required. Unexpected Cargo/Git commands reject.
 [CI](../.github/workflows/checks.yml) runs both variants separately from native
-checks and actual default-image G4 acceptance.
+checks and G4. Fake Cargo and Git reject unexpected commands. Controls cover
+archive selection, command failures, artifact identity and layout, private temp
+roots, caller sentinel preservation and exact G4 results. Empty, failed and
+ignored-only suites must fail. Ignored helpers may accompany passing tests.
 
-No proof, performance, live-network, Windows or IPv6 runtime claim from Linux
-loopback results. Parent review and integration remain separate.
+Linux loopback results establish no proof, performance, public-network, Windows
+or IPv6 claim. Parent review and integration remain separate.
 
 ## CLI and development relay
 
