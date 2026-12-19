@@ -535,6 +535,8 @@ enum Stage {
 #[derive(Default)]
 struct Execution {
     #[cfg(test)]
+    publication: Option<Box<dyn FnMut(usize, &mut crate::publish::Publication)>>,
+    #[cfg(test)]
     stop: Option<crate::publish::Stop>,
     #[cfg(test)]
     clock: Option<Box<dyn Fn() -> Result<u64>>>,
@@ -704,6 +706,14 @@ async fn dispatch_multi(
                 "storage-failed"
             })
         })?;
+        #[cfg(test)]
+        let result = {
+            let mut result = result;
+            if let Some(publication) = &mut execution.publication {
+                publication(index, &mut result);
+            }
+            result
+        };
         let (outcome, message) = result.reports.into_iter().next().ok_or("storage-failed")?;
         execution.checkpoint(Stage::PeerObserved(index, outcome))?;
         // Never overwrite a changed or untrusted snapshot, even with an observed ACK.

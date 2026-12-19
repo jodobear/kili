@@ -812,3 +812,66 @@ async fn terminal_commit_failure_beats_latched_stop_at_both_indices() {
         }
     }
 }
+
+async fn actual_shutdown_failure(index: usize, latched_stop: bool) {
+    let t = Trial::new().await;
+    let mut execution = t.execution();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut tx = Some(tx);
+    execution.stop = Some(
+        async move {
+            let _ = rx.await;
+        }
+        .boxed()
+        .shared(),
+    );
+    execution.publication = Some(Box::new(move |at, publication| {
+        if at == index {
+            assert!(
+                publication.shutdown_ok,
+                "real transport cleaned before injected result"
+            );
+            assert_eq!(
+                publication.reports,
+                vec![("accepted", Some("exact\\text\u{7f}\u{85}".into()))]
+            );
+            publication.shutdown_ok = false;
+            if latched_stop {
+                tx.take().unwrap().send(()).unwrap();
+            }
+        }
+    }));
+    let selected = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let observed = selected.clone();
+    execution.checkpoint = Some(Box::new(move |stage| {
+        if let Stage::PeerSelected(at) = stage {
+            observed.borrow_mut().push(at);
+        }
+        Ok(())
+    }));
+    assert_eq!(
+        t.run(&mut execution, index + 1).await.unwrap_err(),
+        "storage-failed"
+    );
+    assert_eq!(*selected.borrow(), (0..=index).collect::<Vec<_>>());
+    t.snapshot(&partial(index, true, true));
+    let before = fs::read(t.opts.job.join("state.json")).unwrap();
+    assert_eq!(dispatch(&t.opts).await.unwrap_err(), "already-attempted");
+    assert_eq!(fs::read(t.opts.job.join("state.json")).unwrap(), before);
+}
+#[tokio::test]
+async fn actual_shutdown_failure_first() {
+    actual_shutdown_failure(0, false).await;
+}
+#[tokio::test]
+async fn actual_shutdown_failure_second() {
+    actual_shutdown_failure(1, false).await;
+}
+#[tokio::test]
+async fn actual_shutdown_failure_first_with_stop() {
+    actual_shutdown_failure(0, true).await;
+}
+#[tokio::test]
+async fn actual_shutdown_failure_second_with_stop() {
+    actual_shutdown_failure(1, true).await;
+}
