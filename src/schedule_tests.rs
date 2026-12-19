@@ -239,7 +239,7 @@ async fn terminal_write_failure_keeps_durable_unknown() {
     let path = opts.job.clone();
     let mut execution = Execution {
         checkpoint: Some(Box::new(move |stage| {
-            if stage == Stage::Observed {
+            if stage == Stage::Observed("accepted") {
                 for index in 0..16 {
                     fs::write(
                         path.join(format!("next-{}-{index}", std::process::id())),
@@ -311,7 +311,7 @@ fn crash_child() {
     let target = if mode == "durable" {
         Stage::Durable
     } else {
-        Stage::Observed
+        Stage::Observed("accepted")
     };
     let mut execution = Execution {
         checkpoint: Some(Box::new(move |stage| {

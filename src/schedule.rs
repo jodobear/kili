@@ -441,7 +441,7 @@ fn revalidate(opts: &Options, dir: &File, parent: &File, expected: &Job) -> Resu
 enum Stage {
     Selected,
     Durable,
-    Observed,
+    Observed(&'static str),
 }
 #[derive(Default)]
 struct Execution {
@@ -512,8 +512,8 @@ async fn dispatch_with(opts: &Options, execution: &mut Execution) -> Result<Valu
         })
         .await
         .map_err(|_| contact_error.unwrap_or("storage-failed"))?;
-    execution.checkpoint(Stage::Observed)?;
     let (outcome, message) = result.reports.into_iter().next().ok_or("storage-failed")?;
+    execution.checkpoint(Stage::Observed(outcome))?;
     job.attempt = Some(Attempt {
         outcome: outcome.into(),
         message: message.clone(),
