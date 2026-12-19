@@ -341,6 +341,16 @@ plus unchanged create/show/cancel syntax. Original G1/G2 process assertions rema
 
 ## Deferred-signature checks
 
+| Check | Command |
+| --- | --- |
+| Full native suite plus sealed G4 | `dev/check-g4` |
+| Signer interruption and restart, including `g4_sigint_during_signer_wait_consumes_without_attempt` and `g4_contention_kill_recovery_no_repeat` | `dev/check-g4-suite` |
+| Owner checkpoints, including `owner_actual_sigkill_claim_reply_signed_recovery_no_repeat` | `cargo test --locked --offline --bin applecider-cli deferred:: -- --test-threads=1` |
+| Process pipes, output and listener cleanup | `cargo test --locked --offline --test deferred_process -- --test-threads=1` |
+
+Check for the named test's `... ok` line. Filtering `deferred_process` by a
+[sealed G4](../acceptance/g4.rs) name can exit successfully with zero tests.
+
 `dev/check-g4-suite` owns fresh default CLI build and protected private copy.
 It selects exactly one fresh non-test binary from Cargo JSON, follows returned
 nested target layout, rejects missing/stale/outside artifacts, logs image hash.
@@ -355,14 +365,11 @@ Empty native or ignored-only native result refuses before G4. G4 listing runs no
 cases; require 47 unique listed names, identical passed names, exact summary with
 zero failed/ignored/measured/filtered. Changed copy or leftover jobs reject.
 
-CI retains original default native fmt/Clippy/test/build steps and permissions.
-Adds normal/optimized SDK/G4 runner controls plus selected `dev/check-g4-suite`
-gate, avoiding duplicate native execution there. Default native test concurrency
-stays unchanged. Serial scheduling stays scoped to additive command.
-
-[SDK replay](#sdk-replay) runs G4 inside archived CLI/SDK pair. Each archive
-retains its own sources/fixtures/output; shared G4 owner creates fresh build
-and image directories. Parent owns actual paired SDK replay and remote CI.
+CI keeps the default native checks and concurrency. It runs the
+[runner controls](#sdk-replay) in both Python modes and `dev/check-g4-suite`
+separately to avoid repeating native tests. SDK replay runs G4 inside each
+archived CLI/SDK pair. Each run isolates sources, fixtures, output, build and
+image directories. Parent owns paired replay and remote CI.
 
 Frozen `acceptance/g4.rs`, SHA256
 `f6a64eb75d9a670bd954c7f19e9ab60eedb47d6843703159a7dc4f64ef11d93f`,
@@ -372,13 +379,6 @@ sets both. Run serially. Frozen closure oracle reconnects to recently released
 ephemeral ports; parallel run produced listener-refusal failures. Cause remains
 unconfirmed. Failed parallel run retained outside repo; no assertion changed. Independent standalone runner remains
 separate from local command.
-
-```sh
-dev/check-g4
-dev/check-g4-suite
-cargo test --locked --offline --bin applecider-cli deferred:: -- --test-threads=1
-cargo test --locked --offline --test deferred_process -- --test-threads=1
-```
 
 Binary tests exercise real owner with compile-time-only pipe, clock, stop,
 checkpoint and supplied-grant revision hooks. Claim/signed-result commit faults
