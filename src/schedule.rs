@@ -230,6 +230,9 @@ struct Attempt {
     outcome: String,
     message: Option<String>,
 }
+fn attempt_message_valid(outcome: &str, message: Option<&str>) -> bool {
+    matches!(outcome, "accepted" | "rejected") == message.is_some()
+}
 #[derive(Clone)]
 struct Job {
     due: u64,
@@ -317,7 +320,7 @@ impl Job {
                 if !matches!(
                     outcome.as_str(),
                     "accepted" | "rejected" | "unknown" | "unsent" | "unstarted"
-                ) || (matches!(outcome.as_str(), "accepted" | "rejected") != message.is_some())
+                ) || !attempt_message_valid(&outcome, message.as_deref())
                     || (unstarted && outcome != "unstarted")
                     || message.as_ref().is_some_and(|s| s.len() > LIMIT)
                 {
@@ -339,7 +342,7 @@ impl Job {
             if !matches!(
                 outcome.as_str(),
                 "accepted" | "rejected" | "unknown" | "unsent"
-            ) || (matches!(outcome.as_str(), "accepted" | "rejected") != message.is_some())
+            ) || !attempt_message_valid(&outcome, message.as_deref())
             {
                 return Err("invalid-job");
             }

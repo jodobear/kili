@@ -254,6 +254,53 @@ async fn failed_final_pipe_after_send_preserves_signed_event_and_accepted_outcom
 }
 
 #[tokio::test]
+async fn deferred_attempts_require_messages_only_for_relay_acknowledgements() {
+    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let job = Job::new(&peer).await;
+    let path = job.root.join("job/state.json");
+    let mut state: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(state[0], 4);
+    state[4] = json!("attempted");
+    state[7] = json!("signed");
+    state[10] = event();
+
+    for (outcome, message, valid) in [
+        ("accepted", json!(""), true),
+        ("rejected", json!("blocked"), true),
+        ("unknown", Value::Null, true),
+        ("unsent", Value::Null, true),
+        ("accepted", Value::Null, false),
+        ("rejected", Value::Null, false),
+        ("unknown", json!(""), false),
+        ("unsent", json!("blocked"), false),
+    ] {
+        state[9] = json!([[outcome, message]]);
+        let bytes = serde_json::to_vec(&state).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        if valid {
+            let row = job.row("show", 0).await;
+            assert_eq!(row["event"], event());
+            assert_eq!(
+                row["attempts"],
+                json!([{"relay":job.url,"outcome":outcome,"message":message}])
+            );
+            job.no_repeat().await;
+        } else {
+            for action in ["show", "run", "cancel"] {
+                assert_eq!(
+                    job.row(action, 1).await,
+                    json!({"type":"schedule","action":action,"error":"invalid-job"}),
+                    "{outcome} {message}"
+                );
+            }
+        }
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+    no_contact(&peer).await;
+    retire_peer(peer).await;
+}
+
+#[tokio::test]
 async fn blocked_final_pipe_after_send_exits_and_preserves_outcome() {
     use std::os::fd::AsFd;
     use tokio::io::AsyncReadExt;
