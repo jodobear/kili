@@ -76,13 +76,19 @@ fn options(args: &[String]) -> Result<Options> {
             urls.push(arg.clone());
         }
     }
-    let job = PathBuf::from(job.filter(|s| !s.is_empty()).ok_or("invalid-arguments")?);
-    // Require a named child. Never let '.' or '..' become the reserved job.
-    if job.file_name().is_none()
-        || job
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
+    let path = Path::new(job.filter(|s| !s.is_empty()).ok_or("invalid-arguments")?);
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
     {
+        return Err("invalid-policy");
+    }
+    // Strip redundant separators and dot components without filesystem resolution.
+    // A trailing '/.' or '/' lets Linux follow a final symlink before
+    // symlink_metadata/O_NOFOLLOW. Parent checks and all job operations use
+    // this one spelling.
+    let job: PathBuf = path.components().collect();
+    if job.file_name().is_none() {
         return Err("invalid-policy");
     }
     let (due, expires, relays) = if action == "create" {

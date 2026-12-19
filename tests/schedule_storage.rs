@@ -212,3 +212,114 @@ async fn nonregular_state_and_job_paths_fail_without_blocking() {
     symlink(&job, &alias).unwrap();
     bad(&alias).await;
 }
+
+fn spelling(path: &Path, suffix: &str) -> PathBuf {
+    PathBuf::from(format!("{}{suffix}", path.display()))
+}
+const PATH_SUFFIXES: [&str; 7] = ["", "/", "/.", "//", "/./", "/./.", "//.//"];
+
+async fn reject_job_alias(action: &str) {
+    let scratch = Scratch::new();
+    let job = scratch.job();
+    call("create", &job, 0).await;
+    let original = fs::read(job.join("state.json")).unwrap();
+    let alias = scratch.0.join("alias");
+    symlink(&job, &alias).unwrap();
+    for suffix in PATH_SUFFIXES {
+        assert_eq!(
+            call(action, &spelling(&alias, suffix), 1).await,
+            json!({"type":"schedule","action":action,"error":"invalid-job"}),
+            "alias suffix {suffix:?}"
+        );
+        assert_eq!(fs::read(job.join("state.json")).unwrap(), original);
+        assert_eq!(fs::read_link(&alias).unwrap(), job);
+        let shown = call("show", &job, 0).await;
+        assert_eq!(shown["state"], "scheduled");
+        assert_eq!(shown["event"], fixture());
+    }
+}
+#[tokio::test]
+async fn show_rejects_job_symlink_with_separator_or_dot_suffix() {
+    reject_job_alias("show").await;
+}
+#[tokio::test]
+async fn cancel_rejects_job_symlink_with_separator_or_dot_suffix() {
+    reject_job_alias("cancel").await;
+}
+#[tokio::test]
+async fn create_never_replaces_job_alias_with_separator_or_dot_suffix() {
+    let scratch = Scratch::new();
+    let job = scratch.job();
+    call("create", &job, 0).await;
+    let original = fs::read(job.join("state.json")).unwrap();
+    for target in [&job, &scratch.0.join("absent")] {
+        let alias = scratch.0.join("alias");
+        symlink(target, &alias).unwrap();
+        for suffix in PATH_SUFFIXES {
+            assert_eq!(
+                call("create", &spelling(&alias, suffix), 1).await["error"],
+                "job-exists"
+            );
+            assert_eq!(fs::read_link(&alias).unwrap(), *target);
+            assert_eq!(fs::read(job.join("state.json")).unwrap(), original);
+            assert!(!scratch.0.join("absent").exists());
+        }
+        fs::remove_file(alias).unwrap();
+    }
+}
+#[tokio::test]
+async fn direct_job_separator_and_dot_spellings_preserve_all_operations() {
+    for path in [".", "./", "./.", "/", "//", "/./", "..", "../job"] {
+        for action in ["create", "show", "cancel"] {
+            assert_eq!(
+                call(action, Path::new(path), 2).await["error"],
+                "invalid-policy"
+            );
+        }
+    }
+    for suffix in PATH_SUFFIXES {
+        let scratch = Scratch::new();
+        let job = scratch.job();
+        // First create the direct directory, preserving existing accepted syntax.
+        call("create", &job, 0).await;
+        let spelled = spelling(&job, suffix);
+        let shown = call("show", &spelled, 0).await;
+        assert_eq!(shown["state"], "scheduled");
+        assert_eq!(shown["event"], fixture());
+        assert_eq!(call("create", &spelled, 1).await["error"], "job-exists");
+        assert_eq!(call("cancel", &spelled, 0).await["state"], "cancelled");
+        assert_eq!(call("show", &job, 0).await["state"], "cancelled");
+    }
+}
+#[tokio::test]
+async fn parent_symlink_syntax_cannot_bypass_private_direct_parent_policy() {
+    let scratch = Scratch::new();
+    let parent = scratch.0.join("parent");
+    fs::DirBuilder::new().mode(0o700).create(&parent).unwrap();
+    let alias = scratch.0.join("alias");
+    symlink(&parent, &alias).unwrap();
+    for suffix in PATH_SUFFIXES {
+        let candidate = PathBuf::from(format!("{}{suffix}/job", alias.display()));
+        for action in ["create", "show", "cancel"] {
+            assert_eq!(call(action, &candidate, 2).await["error"], "invalid-policy");
+            assert!(!parent.join("job").exists());
+        }
+    }
+    // Trusted direct-parent syntax remains usable, with permissions enforced.
+    for suffix in PATH_SUFFIXES {
+        let candidate = PathBuf::from(format!("{}{suffix}/job", parent.display()));
+        assert_eq!(call("create", &candidate, 0).await["state"], "scheduled");
+        assert_eq!(call("show", &candidate, 0).await["event"], fixture());
+        assert_eq!(call("cancel", &candidate, 0).await["state"], "cancelled");
+        fs::remove_dir_all(parent.join("job")).unwrap();
+    }
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o755)).unwrap();
+    for suffix in PATH_SUFFIXES {
+        let candidate = PathBuf::from(format!("{}{suffix}/job", parent.display()));
+        assert_eq!(
+            call("create", &candidate, 2).await["error"],
+            "invalid-policy"
+        );
+        assert!(!parent.join("job").exists());
+    }
+}
