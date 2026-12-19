@@ -531,12 +531,7 @@ async fn owner_post_claim_sync_window_permission_identity_matrix() {
         retire_trial(trial).await;
     }
 }
-async fn host_reply(
-    mut request: pipe::Receiver,
-    mut reply: pipe::Sender,
-    peer: &tokio::net::TcpListener,
-    expect_publish: bool,
-) {
+fn expected_request(peer: &tokio::net::TcpListener) -> String {
     let event = fixture();
     let expected = json!({
         "type": "sign-request", "version": 1, "correlation": "a".repeat(64),
@@ -544,7 +539,48 @@ async fn host_reply(
         "draft": originals(&event), "due": 60, "expires": 120,
         "relays": [format!("ws://{}/", peer.local_addr().unwrap())],
     });
-    let expected = format!("{expected}\n");
+    format!("{expected}\n")
+}
+
+#[tokio::test]
+#[should_panic(expected = "relay contact before signed reply")]
+async fn owner_rejects_contact_queued_while_signer_pipes_are_ready() {
+    let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (mut pipes, request, reply) = pipes();
+    pipes
+        .request
+        .write_all(expected_request(&peer).as_bytes())
+        .await
+        .unwrap();
+    drop(pipes.request);
+    request.readable().await.unwrap();
+    reply.writable().await.unwrap();
+
+    // Queue a connection without giving the reactor a turn to report it.
+    let _early =
+        std::net::TcpStream::connect_timeout(&peer.local_addr().unwrap(), Duration::from_secs(1))
+            .unwrap();
+    let result = std::panic::AssertUnwindSafe(host_reply(request, reply, &peer, true))
+        .catch_unwind()
+        .now_or_never();
+    assert_eq!(
+        drain_pipe(&mut pipes.response, &mut Vec::new())
+            .await
+            .unwrap(),
+        0
+    );
+    if let Some(Err(error)) = result {
+        std::panic::resume_unwind(error);
+    }
+}
+
+async fn host_reply(
+    mut request: pipe::Receiver,
+    reply: pipe::Sender,
+    peer: &tokio::net::TcpListener,
+    expect_publish: bool,
+) {
+    let expected = expected_request(peer);
     let mut bytes = vec![0; expected.len()];
     tokio::select! {
         biased;
@@ -552,7 +588,11 @@ async fn host_reply(
         () = async {
             pipe_io(request.read_exact(&mut bytes)).await.unwrap();
             assert_eq!(bytes, expected.as_bytes());
-            reply.write_all(&response()).await.unwrap();
+            let signed = response();
+            let listener = std::net::TcpListener::from(peer.as_fd().try_clone_to_owned().unwrap());
+            reply.writable().await.unwrap();
+            crate::process_test::assert_no_pending_contact(&listener, "relay contact before signed reply");
+            assert_eq!(reply.try_write(&signed).unwrap(), signed.len());
         } => {}
     }
     drop(reply);

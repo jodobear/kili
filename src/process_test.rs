@@ -41,15 +41,19 @@ pub(crate) async fn retire_peers(peers: Vec<TcpListener>) {
     }
 }
 
-fn close_peer(peer: TcpListener) {
-    // The kernel can queue a connection before Tokio reports readiness.
-    // Check the nonblocking socket directly, then close without yielding.
-    let peer = peer.into_std().unwrap();
+// The kernel can queue a connection before Tokio reports readiness.
+pub(crate) fn assert_no_pending_contact(peer: &std::net::TcpListener, reason: &str) {
     let addr = peer.local_addr().unwrap();
     match peer.accept() {
-        Ok(_) => panic!("queued late contact at {addr}"),
+        Ok(_) => panic!("{reason} at {addr}"),
         Err(error) => assert_eq!(error.kind(), io::ErrorKind::WouldBlock, "{addr}: {error}"),
     }
+}
+
+fn close_peer(peer: TcpListener) {
+    let peer = peer.into_std().unwrap();
+    let addr = peer.local_addr().unwrap();
+    assert_no_pending_contact(&peer, "queued late contact");
     drop(peer);
     assert!(
         std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err(),
