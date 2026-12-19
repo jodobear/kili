@@ -331,11 +331,37 @@ plus unchanged create/show/cancel syntax. Original G1/G2 process assertions rema
 
 ## Deferred-signature checks
 
-`dev/check-g4` builds current CLI, sets required trusted binary/test-root inputs,
-then runs all native targets plus additive `g4-acceptance` feature serially.
-Original nine SDK replay gates remain. Parent replay must separately run additive
-G4 command against combined candidate. Existing CI gates unchanged; enabling new
-G4 CI invocation remains coordinator's integration work.
+`dev/check-g4-suite` owns fresh default CLI build and protected private copy.
+It selects exactly one fresh non-test binary from Cargo JSON, follows returned
+nested target layout, rejects missing/stale/outside artifacts, logs image hash.
+Caller target artifacts stay untouched. Owner creates `$HOME/.cache/tmp`, exports
+TMPDIR/TMP/TEMP, uses own fresh target, mode-0700 CLI directory and empty private
+job root. Selected copy hash checked before tests and after each test command.
+
+`dev/check-g4` delegates to same owner with `--native`: full default-feature
+all-target native suite serially, then one exact 47-case G4 run serially. Native
+success requires positive pass count; ignored crash helpers remain allowed.
+Empty native or ignored-only native result refuses before G4. G4 listing runs no
+cases; require 47 unique listed names, identical passed names, exact summary with
+zero failed/ignored/measured/filtered. Changed copy or leftover jobs reject.
+
+CI retains original default native fmt/Clippy/test/build steps and permissions.
+Adds normal/optimized SDK/G4 runner controls plus selected `dev/check-g4-suite`
+gate, avoiding duplicate native execution there. Default native test concurrency
+stays unchanged. Serial scheduling stays scoped to additive command.
+
+SDK replay retains original nine resolution/nonzero suite gates, adds nonempty
+serial `deferred_process`, then same protected default-image G4 gate inside
+archived CLI/SDK pair. Commit first; replay archives HEAD. Each archive retains
+its own sources/fixtures/output; shared owner independently owns fresh build
+and image directories. Parent owns actual paired SDK replay and remote CI.
+
+`python3 -B dev/test-check-sdk.py` and optimized `python3 -O -B` variant need no
+adjacent SDK checkout. Strict inert Cargo/Git controls cover original scenarios,
+archive resolution, artifact ownership/identity/layout, command failures, exact
+G4 selection/results, private temp roots, caller sentinel preservation, native
+empty/ignored-only rejection and legitimate ignored-helper success. Current
+counts: 43 replay + 6 direct + 6 native scenarios, two unexpected-command probes.
 
 Frozen `acceptance/g4.rs`, SHA256
 `f6a64eb75d9a670bd954c7f19e9ab60eedb47d6843703159a7dc4f64ef11d93f`,
@@ -347,7 +373,10 @@ unconfirmed. Failed parallel run retained outside repo; no assertion changed. In
 separate from local command.
 
 ```sh
+python3 -B dev/test-check-sdk.py
+python3 -O -B dev/test-check-sdk.py
 dev/check-g4
+dev/check-g4-suite
 cargo test --locked --offline --bin applecider-cli deferred:: -- --test-threads=1
 cargo test --locked --offline --test deferred_process -- --test-threads=1
 ```
