@@ -92,6 +92,12 @@ async fn interrupted_creation_remains_invalid_and_cannot_be_reused() {
         assert_eq!(call("create", &job, 1).await["error"], "job-exists");
     }
 }
+// A concurrent fork may keep this open file description alive after drop.
+fn release_lock(lock: File) -> File {
+    let retained = lock.try_clone().unwrap();
+    lock.unlock().unwrap();
+    retained
+}
 #[tokio::test]
 async fn directory_lock_covers_read_modify_write_and_keeps_inode() {
     let scratch = Scratch::new();
@@ -105,14 +111,14 @@ async fn directory_lock_covers_read_modify_write_and_keeps_inode() {
         assert_eq!(call(action, &job, 1).await["error"], "storage-failed");
     }
     assert_eq!(fs::read(job.join("state.json")).unwrap(), original);
-    drop(lock);
+    let _retained = release_lock(lock);
     call("cancel", &job, 0).await;
     let after = fs::metadata(&job).unwrap();
     assert_eq!((meta.dev(), meta.ino()), (after.dev(), after.ino()));
     let lock = File::open(&job).unwrap();
     lock.try_lock().unwrap();
     assert_eq!(call("cancel", &job, 1).await["error"], "storage-failed");
-    drop(lock);
+    let _retained = release_lock(lock);
     assert_eq!(call("show", &job, 0).await["state"], "cancelled");
 }
 #[tokio::test]

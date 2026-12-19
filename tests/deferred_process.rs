@@ -54,7 +54,7 @@ impl Job {
         fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
         let path = root.join("job").to_str().unwrap().to_owned();
         let url = format!("ws://{}/", peer.local_addr().unwrap());
-        let mut child = command(
+        let (mut child, startup) = command(
             &[
                 "schedule",
                 "create",
@@ -71,6 +71,7 @@ impl Job {
             .map(str::to_owned),
         )
         .guarded_spawn()
+        .await
         .unwrap();
         let mut draft = event();
         draft.as_object_mut().unwrap().remove("id");
@@ -83,6 +84,7 @@ impl Job {
             .await
             .unwrap();
         assert!(finish(child).await.status.success());
+        drop(startup);
         Self { root, path, url }
     }
     fn args(&self) -> Vec<String> {
@@ -118,9 +120,10 @@ impl Job {
                 self.path.clone(),
             ]
         };
-        let mut child = command(&args).guarded_spawn().unwrap();
+        let (mut child, startup) = command(&args).guarded_spawn().await.unwrap();
         drop(child.stdin.take());
         let out = finish(child).await;
+        drop(startup);
         assert_eq!(out.status.code(), Some(exit));
         assert!(
             !out.stdout
@@ -178,11 +181,12 @@ async fn broken_request_pipe_consumes_without_terminal_record_or_contact() {
     drop(read);
     let mut cmd = command(&job.args());
     cmd.stdout(write);
-    let mut child = cmd.guarded_spawn().unwrap();
+    let (mut child, startup) = cmd.guarded_spawn().await.unwrap();
     drop(cmd);
     drop(child.stdin.take());
     let out = finish(child).await;
     assert_eq!(out.status.code(), Some(1));
+    drop(startup);
     assert_eq!(out.stderr, b"applecider-cli: schedule storage-failed\n");
     let row = job.row("show", 0).await;
     assert_eq!(row["state"], "consumed");
@@ -191,19 +195,20 @@ async fn broken_request_pipe_consumes_without_terminal_record_or_contact() {
     assert_eq!(row["attempts"], json!([]));
     job.no_repeat().await;
     no_contact(&peer).await;
-    retire_peer(peer);
+    retire_peer(peer).await;
 }
 #[tokio::test]
 async fn failed_final_pipe_after_send_preserves_signed_event_and_accepted_outcome() {
     let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let job = Job::new(&peer).await;
-    let mut child = command(&job.args()).guarded_spawn().unwrap();
+    let (mut child, startup) = command(&job.args()).guarded_spawn().await.unwrap();
     let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap());
     let mut line = String::new();
     tokio::select! {_ = peer.accept()=>panic!("early contact"),n=bounded_read(stdout.read_line(&mut line))=>{assert!(n.unwrap()>0);}}
     let request: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(request["type"], "sign-request");
     assert_eq!(request["id"], event()["id"]);
+    drop(startup);
     drop(stdout);
     let mut stdin = child.stdin.take().unwrap();
     stdin.write_all(format!("{}\n",json!({"type":"sign-response","version":1,"correlation":"a".repeat(64),"status":"signed","event":event()})).as_bytes()).await.unwrap();
@@ -223,7 +228,7 @@ async fn failed_final_pipe_after_send_preserves_signed_event_and_accepted_outcom
     );
     job.no_repeat().await;
     no_contact(&peer).await;
-    retire_peer(peer);
+    retire_peer(peer).await;
 }
 
 #[tokio::test]
@@ -238,7 +243,7 @@ async fn blocked_final_pipe_after_send_exits_and_preserves_outcome() {
             .unwrap();
     let mut cmd = command(&job.args());
     cmd.stdout(write);
-    let mut child = cmd.guarded_spawn().unwrap();
+    let (mut child, startup) = cmd.guarded_spawn().await.unwrap();
     drop(cmd);
     let reader = tokio::net::unix::pipe::Receiver::from_owned_fd(read.into()).unwrap();
     let mut reader = tokio::io::BufReader::new(reader);
@@ -248,6 +253,7 @@ async fn blocked_final_pipe_after_send_exits_and_preserves_outcome() {
         serde_json::from_str::<Value>(&request).unwrap()["type"],
         "sign-request"
     );
+    drop(startup);
     padding.writable().await.unwrap();
     let mut filled = 0;
     loop {
@@ -284,7 +290,7 @@ async fn blocked_final_pipe_after_send_exits_and_preserves_outcome() {
     );
     job.no_repeat().await;
     no_contact(&peer).await;
-    retire_peer(peer);
+    retire_peer(peer).await;
 }
 
 #[tokio::test]
@@ -297,7 +303,7 @@ async fn partial_request_timeout_closes_stdout_without_terminal_append() {
     draft.as_object_mut().unwrap().remove("id");
     draft.as_object_mut().unwrap().remove("sig");
     draft["content"] = json!("x".repeat(8192));
-    let mut create = command(
+    let (mut create, startup) = command(
         &[
             "schedule",
             "create",
@@ -314,6 +320,7 @@ async fn partial_request_timeout_closes_stdout_without_terminal_append() {
         .map(str::to_owned),
     )
     .guarded_spawn()
+    .await
     .unwrap();
     create
         .stdin
@@ -323,6 +330,7 @@ async fn partial_request_timeout_closes_stdout_without_terminal_append() {
         .await
         .unwrap();
     assert!(finish(create).await.status.success());
+    drop(startup);
     let scheduled = job.row("show", 0).await;
     let mut args = job.args();
     let id = args.iter().position(|a| a == "--allow-id").unwrap() + 1;
@@ -338,11 +346,12 @@ async fn partial_request_timeout_closes_stdout_without_terminal_append() {
     let mut cmd = Command::new("python3");
     cmd.args(["-B","-c","import fcntl,os,sys; assert fcntl.fcntl(1,fcntl.F_SETPIPE_SZ,4096)==4096; os.execv(sys.argv[1],sys.argv[1:])",env!("CARGO_BIN_EXE_applecider-cli")]).args(&args)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-    let mut child = cmd.guarded_spawn().unwrap();
+    let (mut child, startup) = cmd.guarded_spawn().await.unwrap();
     let mut stdout = child.stdout.take().unwrap();
     let input = child.stdin.take().unwrap();
     let mut first = [0; 1];
     tokio::select! {_ = peer.accept()=>panic!("contact during partial request"),n=bounded_read(stdout.read_exact(&mut first))=>{n.unwrap();}}
+    drop(startup);
     let out = tokio::select! {_ = peer.accept()=>panic!("contact during blocked request"),out=finish(child)=>out};
     drop(input);
     assert_eq!(out.status.code(), Some(1));
@@ -366,23 +375,26 @@ async fn partial_request_timeout_closes_stdout_without_terminal_append() {
     assert_eq!(row["attempts"], json!([]));
     job.no_repeat().await;
     no_contact(&peer).await;
-    retire_peer(peer);
+    retire_peer(peer).await;
 }
 
-fn retire_peer(peer: TcpListener) {
+async fn retire_peer(peer: TcpListener) {
     let addr = peer.local_addr().unwrap();
     process_test::retire(|| {
         drop(peer);
         assert!(std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err());
-    });
+    })
+    .await;
 }
 #[tokio::test]
 async fn integration_start_and_listener_retirement_use_shared_owner() {
     let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut cmd = command(&["--help".into()]);
-    let (child, start_observed) = process_test::probe_start(|| cmd.guarded_spawn().unwrap());
+    let (started, start_observed) = process_test::probe_start(cmd.guarded_spawn()).await;
+    let (child, startup) = started.unwrap();
     assert!(finish(child).await.status.success());
-    let ((), retire_observed) = process_test::probe_retirement(|| retire_peer(peer));
+    drop(startup);
+    let ((), retire_observed) = process_test::probe_retirement(retire_peer(peer)).await;
     assert!(
         start_observed,
         "integration child start bypassed shared FD owner"

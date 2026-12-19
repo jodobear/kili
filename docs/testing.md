@@ -447,13 +447,18 @@ socket retirement and first/final peer refusal asserted. This is injected task
 cancellation, not naturally reproduced transport close error or shutdown timeout.
 Existing successful-result rewrite tests retain separate result-consumer scope.
 
-Default native tests retain concurrency. Binary-unit and `deferred_process`
-executables each include same test FD owner. All child starts and last-listener
-retirement checks within each executable share its lock. Read leases permit
-concurrent process starts; exclusive lease covers only last-listener drop and
-immediate refusal check. This excludes fork/exec inheritance window identified by separate
-diagnosis. Retained duplicate-listener positive still connects, then refuses after
-last duplicate drops. No close retry, settling delay or weaker assertion.
+Binary tests and `deferred_process` each coordinate child starts with an async
+read/write lock. Concurrent starts hold shared leases through child output or
+exit. Spawn return alone left a listener reachable in parallel tests. The
+exclusive lease covers listener drop and immediate refusal, or waits for
+overlapping starts after a job directory closes. Release each startup lease
+before requesting another lease. Both race children reach their own barriers
+before either receives permission to run.
+
+Signer tests check the dispatch result and injected stage before waiting for
+host EOF. Lock refusal and claim failure can both return `storage-failed`.
+Only the former leaves the injected writer in `Execution`. After virtual
+protocol assertions, resume real time for the two-second pipe drain.
 
 Final-peer-only window/permission mutants bypass index2 checks only; earlier
 indices retain protection. Require explicit index2 refused contact. Signed-save

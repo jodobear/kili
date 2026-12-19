@@ -606,7 +606,7 @@ async fn killed_after_reservation_and_observed_ack_at_both_indices_never_restart
                 .kill_on_drop(true);
                 cmd
             };
-            let mut child = command(mode).guarded_spawn().unwrap();
+            let (mut child, startup) = command(mode).guarded_spawn().await.unwrap();
             let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
             let barrier = async {
                 loop {
@@ -625,6 +625,7 @@ async fn killed_after_reservation_and_observed_ack_at_both_indices_never_restart
             })
             .await
             .unwrap();
+            drop(startup);
             tokio::time::timeout(Duration::from_secs(3), child.kill())
                 .await
                 .unwrap()
@@ -834,6 +835,8 @@ async fn actual_shutdown_failure(index: usize, latched_stop: bool) {
         .shared(),
     );
     let stop = execution.stop.as_ref().unwrap().clone();
+    let injected = Rc::new(Cell::new(false));
+    let hit = injected.clone();
     execution.publication = Some(Box::new(move |at, publication| {
         if at == index {
             assert!(
@@ -845,6 +848,7 @@ async fn actual_shutdown_failure(index: usize, latched_stop: bool) {
                 vec![("accepted", Some("exact\\text\u{7f}\u{85}".into()))]
             );
             publication.shutdown_ok = false;
+            hit.set(true);
             if latched_stop {
                 tx.take().unwrap().send(()).unwrap();
                 assert!(
@@ -866,9 +870,11 @@ async fn actual_shutdown_failure(index: usize, latched_stop: bool) {
         t.run(&mut execution, index + 1).await.unwrap_err(),
         "storage-failed"
     );
+    assert!(injected.get(), "missed shutdown failure at {index}");
     assert_eq!(*selected.borrow(), (0..=index).collect::<Vec<_>>());
     t.snapshot(&partial(index, true, true));
     let before = fs::read(t.opts.job.join("state.json")).unwrap();
+    super::tests::job_closed().await;
     assert_eq!(dispatch(&t.opts).await.unwrap_err(), "already-attempted");
     assert_eq!(fs::read(t.opts.job.join("state.json")).unwrap(), before);
 }
@@ -955,6 +961,7 @@ async fn cleanup_owner_cancelled_network_retires_and_refuses_final_success() {
             );
         }
         let bytes = fs::read(t.opts.job.join("state.json")).unwrap();
+        super::tests::job_closed().await;
         assert_eq!(dispatch(&t.opts).await.err(), Some("already-attempted"));
         assert_eq!(fs::read(t.opts.job.join("state.json")).unwrap(), bytes);
         let addresses = t
@@ -969,7 +976,8 @@ async fn cleanup_owner_cancelled_network_retires_and_refuses_final_success() {
                     std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err()
                 );
             }
-        });
+        })
+        .await;
     }
 }
 
@@ -1071,6 +1079,7 @@ async fn terminal_save_case(index: usize, mode: &'static str) {
     })
     .await;
     assert_eq!(reached.get(), 1);
+    super::tests::job_closed().await;
     fs::set_permissions(&t.opts.job, fs::Permissions::from_mode(0o700)).unwrap();
     let outcomes = if mode == "unchanged" {
         vec!["accepted"; 3]
@@ -1111,7 +1120,8 @@ async fn terminal_save_case(index: usize, mode: &'static str) {
                 std::net::TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_err()
             );
         }
-    });
+    })
+    .await;
     eprintln!(
         "terminal-save index={index} mode={mode} outcomes={outcomes:?} observed_error={:?}",
         result.as_ref().err()
