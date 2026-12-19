@@ -66,7 +66,135 @@ def cli_rows(scripts, urls):
     return rows
 
 
+def setup_probe(test, owner, invoke, fail):
+    """No native threads, children, signals or sockets in setup fault probes."""
+    import io
+    threads, joins = [], []
+    class Child:
+        pid = 10423
+        returncode = None
+        def __init__(self):
+            self.stdin, self.stdout, self.stderr = io.BytesIO(), io.BytesIO(), io.BytesIO()
+            self.waits = 0
+        def poll(self): return self.returncode
+        def wait(self, timeout):
+            self.waits += 1
+            self.returncode = 0
+            return 0
+    child = Child()
+    class Thread:
+        ident = None
+        def __init__(self, **kwargs):
+            self.started = False
+            threads.append(self)
+        def start(self):
+            if len(threads) == fail: raise RuntimeError('inert start failure')
+            self.started = True
+        def join(self, timeout):
+            test.assertTrue(self.started, 'joined unstarted thread')
+            test.assertEqual(timeout, 2)
+            joins.append(self)
+        def is_alive(self): return False
+    def signal(pid, sig):
+        test.assertIsNone(child.poll(), 'signal after reap')
+    with tempfile.TemporaryDirectory(dir=owner.TEMP) as temp, \
+         patch.object(owner.subprocess, 'Popen', return_value=child) as spawn, \
+         patch.object(owner.threading, 'Thread', Thread), \
+         patch.object(owner.os, 'killpg', side_effect=signal), \
+         patch.object(owner.socket, 'socket', side_effect=AssertionError('socket forbidden')):
+        directory = Path(temp)
+        invoke(directory)
+        spawn.assert_called_once()
+        test.assertGreater(child.waits, 0)
+        test.assertIsNotNone(child.poll())
+        test.assertEqual(len(joins), fail - 1)
+        test.assertTrue(all(stream.closed for stream in (child.stdin, child.stdout, child.stderr)))
+        reports = list(directory.rglob('*status.json')) + list(directory.rglob('setup-failure.json'))
+        test.assertTrue(reports, 'missing cleanup evidence')
+        test.assertTrue(any('inert start failure' in path.read_text() for path in reports))
+
+
 class Controls(unittest.TestCase):
+    def test_interrupted_started_thread_with_ident(self):
+        from unittest.mock import Mock
+        thread = Mock(ident=17)
+        thread.start.side_effect = KeyboardInterrupt
+        started = []
+        with patch.object(j.subprocess, 'Popen', side_effect=AssertionError('child forbidden')), \
+             patch.object(j.os, 'killpg', side_effect=AssertionError('signal forbidden')), \
+             patch.object(j.socket, 'socket', side_effect=AssertionError('socket forbidden')), \
+             patch.object(j.threading.Thread, 'start', side_effect=AssertionError('native thread forbidden')):
+            with self.assertRaises(KeyboardInterrupt):
+                j.start_child_thread(thread, started)
+        self.assertEqual(started, [thread])
+
+    def test_cleanup_continues_after_independent_errors(self):
+        from unittest.mock import Mock
+        proc = Mock()
+        proc.stdin = Mock(closed=False)
+        proc.stdout = Mock(closed=False)
+        proc.stderr = Mock(closed=False)
+        proc.stdin.close.side_effect = OSError('close failed')
+        thread = Mock()
+        thread.join.side_effect = RuntimeError('join failed')
+        errors = []
+        with patch.object(j, 'kill_reap', side_effect=RuntimeError('retire failed')), \
+             patch.object(j.subprocess, 'Popen', side_effect=AssertionError('child forbidden')), \
+             patch.object(j.os, 'killpg', side_effect=AssertionError('signal forbidden')), \
+             patch.object(j.socket, 'socket', side_effect=AssertionError('socket forbidden')), \
+             patch.object(j.threading.Thread, 'start', side_effect=AssertionError('native thread forbidden')):
+            j.cleanup_child(proc, [thread], errors)
+        thread.join.assert_called_once_with(timeout=2)
+        proc.stdin.close.assert_called_once()
+        proc.stdout.close.assert_called_once()
+        proc.stderr.close.assert_called_once()
+        self.assertEqual(len(errors), 3)
+        for prefix, message in [('retire:', 'retire failed'), ('join:', 'join failed'), ('stdin close:', 'close failed')]:
+            self.assertTrue(any(error.startswith(prefix) and message in error for error in errors))
+
+    def test_relay_partial_thread_start(self):
+        for fail in (1, 2):
+            with self.subTest(fail=fail):
+                def invoke(directory):
+                    with self.assertRaisesRegex(RuntimeError, 'inert start failure'):
+                        j.Relay('/inert/relay', directory / 'scenario', directory)
+                setup_probe(self, j, invoke, fail)
+
+    def test_cli_partial_thread_start(self):
+        class Relay:
+            canonical = 'ws://127.0.0.1:32123/'
+            url = canonical
+            def __init__(self, *args): pass
+            def ready(self): return self.url
+            def stop(self): pass
+        for fail in (1, 2):
+            with self.subTest(fail=fail):
+                def invoke(directory):
+                    with patch.object(j, 'Relay', Relay):
+                        result = j.run_case('ready-url', SimpleNamespace(cli='/inert/cli', relay='/inert/relay'), FIXTURE, directory)
+                    self.assertFalse(result['ok'])
+                    self.assertIn('inert start failure', result['error'])
+                setup_probe(self, j, invoke, fail)
+
+    def test_no_signal_after_reap(self):
+        from unittest.mock import Mock
+        child = Mock()
+        child.poll.return_value = 0
+        with patch.object(j.os, 'killpg') as signal:
+            j.kill_reap(child)
+        signal.assert_not_called()
+        child.wait.assert_not_called()
+
+    def test_reap_before_escalation(self):
+        from unittest.mock import Mock
+        child = Mock(pid=10423)
+        child.poll.side_effect = [None, 0]
+        child.wait.side_effect = [j.subprocess.TimeoutExpired('inert', 1), 0]
+        with patch.object(j.os, 'killpg') as signal:
+            j.kill_reap(child)
+        self.assertEqual(signal.call_count, 1)
+        self.assertEqual(signal.call_args.args, (10423, j.signal.SIGTERM))
+
     def test_every_case_positive(self):
         for case in j.CASES:
             scripts = j.actions(case)

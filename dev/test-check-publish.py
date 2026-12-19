@@ -15,6 +15,16 @@ p = importlib.util.module_from_spec(spec); spec.loader.exec_module(p)
 URL = 'ws://127.0.0.1:7777/'
 
 class Controls(unittest.TestCase):
+    def test_partial_thread_start(self):
+        spec = importlib.util.spec_from_loader('relay_controls', SourceFileLoader('relay_controls', str(ROOT / 'test-check-relay.py')))
+        controls = importlib.util.module_from_spec(spec); spec.loader.exec_module(controls)
+        for fail in (1, 2, 3):
+            with self.subTest(fail=fail):
+                def invoke(directory):
+                    with self.assertRaisesRegex(RuntimeError, 'inert start failure'):
+                        p.process(['/inert/cli'], b'', directory)
+                controls.setup_probe(self, p.s, invoke, fail)
+
     def row(self, outcome='accepted', message=''):
         return dict(type='publish', relay=URL, id=p.EVENT['id'], outcome=outcome, message=message)
 

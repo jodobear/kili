@@ -257,3 +257,6 @@ async fn sigint_after_receipt_saves_unknown_and_retires_transport() {
     assert_eq!(again.status.code(), Some(1));
     no_contact(&listener).await;
 }
+
+#[path = "schedule_multi/controls.rs"]
+mod multi_controls;

@@ -122,6 +122,34 @@ def drain(stream, target, initial=0):
         overflow |= total > OUTPUT_LIMIT
     need(not overflow, 'process output limit 1 MiB')
 
+def start_child_thread(thread, started):
+    try:
+        thread.start()
+    except BaseException:
+        # Thread.start can be interrupted after the native thread was launched.
+        if getattr(thread, 'ident', None) is not None: started.append(thread)
+        raise
+    started.append(thread)
+
+
+def cleanup_child(proc, started, errors):
+    try:
+        kill_reap(proc)
+    except BaseException as exc:
+        errors.append('retire: ' + repr(exc))
+    for thread in started:
+        try:
+            thread.join(timeout=2)
+            if thread.is_alive(): errors.append('thread join deadline 2s')
+        except BaseException as exc:
+            errors.append('join: ' + repr(exc))
+    for name in ('stdin', 'stdout', 'stderr'):
+        try:
+            stream = getattr(proc, name)
+            if stream is not None and not stream.closed: stream.close()
+        except BaseException as exc:
+            errors.append(name + ' close: ' + repr(exc))
+
 
 class Relay:
     def __init__(self, binary, scenario, directory):
@@ -133,12 +161,20 @@ class Relay:
         self.proc = subprocess.Popen(self.status['argv'], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      env=environment(), start_new_session=True)
-        self.status['pid'] = self.proc.pid
         self.threads = []
-        for stream, name in ((self.proc.stdout, 'stdout'), (self.proc.stderr, 'stderr')):
-            thread = threading.Thread(target=self.drain, args=(stream, name), daemon=True)
-            thread.start()
-            self.threads.append(thread)
+        try:
+            self.status['pid'] = self.proc.pid
+            for stream, name in ((self.proc.stdout, 'stdout'), (self.proc.stderr, 'stderr')):
+                thread = threading.Thread(target=self.drain, args=(stream, name), daemon=True)
+                start_child_thread(thread, self.threads)
+        except BaseException as exc:
+            self.errors.append('setup: ' + repr(exc))
+            cleanup_child(self.proc, self.threads, self.errors)
+            self.status.update(returncode=self.proc.returncode, reaped=self.proc.poll() is not None,
+                               drains_done=all(not t.is_alive() for t in self.threads),
+                               drain_errors=self.errors)
+            dump(self.directory / 'setup-failure.json', self.status)
+            raise
 
     def drain(self, stream, name):
         try:
@@ -154,7 +190,8 @@ class Relay:
             self.errors.append(repr(exc))
             self.first.set()
         finally:
-            stream.close()
+            try: stream.close()
+            except BaseException as exc: self.errors.append(name + ' close: ' + repr(exc))
 
     def ready(self):
         need(self.first.wait(4), 'relay ready deadline 4s')
@@ -217,7 +254,8 @@ def kill_reap(proc):
             proc.wait(timeout=1)
         except subprocess.TimeoutExpired:
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
+                if proc.poll() is None:
+                    os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
             proc.wait(timeout=2)
@@ -314,7 +352,8 @@ def run_case(case, args, fixture, out):
             except BaseException as exc:
                 errors.append(repr(exc))
             finally:
-                stream.close()
+                try: stream.close()
+                except BaseException as exc: errors.append(name + ' close: ' + repr(exc))
         threads = []
         try:
             proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -322,19 +361,18 @@ def run_case(case, args, fixture, out):
             status['pid'] = proc.pid
             for stream, name in ((proc.stdout, 'stdout'), (proc.stderr, 'stderr')):
                 thread = threading.Thread(target=capture, args=(stream, name), daemon=True)
-                threads.append(thread)
-                thread.start()
+                start_child_thread(thread, threads)
             proc.wait(timeout=8)
             status['deadline_exceeded'] = False
         except subprocess.TimeoutExpired:
             status['deadline_exceeded'] = True
             raise AssertionError('CLI process deadline 8s')
+        except BaseException as exc:
+            errors.append('setup/wait: ' + repr(exc))
+            raise
         finally:
             if proc is not None:
-                if proc.poll() is None:
-                    kill_reap(proc)
-                for thread in threads:
-                    thread.join(timeout=2)
+                cleanup_child(proc, threads, errors)
                 status.update(returncode=proc.returncode, reaped=proc.poll() is not None,
                               drains_done=all(not t.is_alive() for t in threads), drain_errors=errors)
             dump(directory / 'cli.status.json', status)

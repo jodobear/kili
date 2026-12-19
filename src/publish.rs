@@ -64,6 +64,7 @@ pub async fn execute(args: args::Args) -> i32 {
 pub(crate) struct Publication {
     pub reports: Vec<(&'static str, Option<String>)>,
     pub shutdown_ok: bool,
+    pub interrupted: bool,
 }
 
 async fn run(args: args::Args, event: Event) -> Result<bool, Error> {
@@ -87,6 +88,27 @@ pub(crate) async fn attempt(
     event: Event,
     before_contact: impl FnOnce() -> Result<(), Error>,
 ) -> Result<Publication, Error> {
+    attempt_with_stop(urls, timeout, event, before_contact, stop_signal()).await
+}
+
+pub(crate) type Stop = futures::future::Shared<futures::future::BoxFuture<'static, ()>>;
+pub(crate) fn stop_signal() -> Stop {
+    async {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+    .boxed()
+    .shared()
+}
+pub(crate) fn stopped(stop: &Stop) -> bool {
+    stop.clone().now_or_never().is_some()
+}
+pub(crate) async fn attempt_with_stop(
+    urls: &[String],
+    timeout: u64,
+    event: Event,
+    before_contact: impl FnOnce() -> Result<(), Error>,
+    stop: Stop,
+) -> Result<Publication, Error> {
     let connection = ConnectionConfig {
         websocket: WebSocketConfig {
             max_message_size: 65536,
@@ -104,11 +126,6 @@ pub(crate) async fn attempt(
         .iter()
         .map(|url| pool.relay(url))
         .collect::<Result<Vec<_>, _>>()?;
-    let stop = async {
-        let _ = tokio::signal::ctrl_c().await;
-    }
-    .boxed()
-    .shared();
     // Poll once to install the signal handler before synchronous host persistence.
     if stop.clone().now_or_never().is_some() {
         return Err("publication interrupted".into());
@@ -155,5 +172,6 @@ pub(crate) async fn attempt(
     Ok(Publication {
         reports,
         shutdown_ok,
+        interrupted: stopped(&stop),
     })
 }

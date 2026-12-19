@@ -1,8 +1,8 @@
 # Scheduled publication
 
-Linux CLI, private issue #8 G1/G2. Store verified pre-signed event, inspect after
+Linux CLI, private issue #8 G1/G2/G3. Store verified pre-signed event, inspect after
 restart, cancel before attempt. Intent grants no execution permission. Explicit
-foreground `run` authorizes one attempt at one stored destination. No daemon,
+foreground `run` authorizes one ordered pass over every stored destination. No daemon,
 background executor, retries, keys or signing.
 
 ```sh
@@ -101,8 +101,8 @@ applecider-cli schedule run --job jobs/note --allow-id VERIFIED_ID --timeout-ms 
 Each option required exactly once. Timeout ASCII decimal 1..=60000 ms. URL uses
 publication policy and must canonicalize to sole stored URL. Grant ID must match
 verified event ID exactly. Missing grant/URL returns `invalid-arguments`, exit 2.
-Wrong ID/destination returns `permission-denied`, exit 2. Multi-destination stored
-jobs return `invalid-policy`, exit 2, before partial dispatch. No ambient grant.
+Wrong ID/destination returns `permission-denied`, exit 2. Multiple destinations
+require complete ordered grant below. No ambient grant.
 
 Under nonblocking exclusive directory lock, run revalidates stored event, state,
 permissions and current wall clock. Before due returns `not-due`; at/after expiry
@@ -146,7 +146,73 @@ successful persistence. Inspect with show; never infer failure means safe retry.
 
 Trust scope remains caller-controlled private filesystem. No hostile same-UID,
 ancestor replacement, power-loss or cross-platform guarantee. Authorization check
-occurs immediately before starting one publication operation. No ongoing grant
-revocation service exists. Later slices must define multi-destination execution,
-explicit retry policy, sign-later mode and background ownership. SDK scheduling
-coordination remains future shared-product work; G2 host adapter adds no SDK API.
+occurs immediately before starting each publication operation. No ongoing grant
+revocation service exists. Explicit retries, sign-later mode, background ownership
+and shared SDK scheduling remain future work. Host adapter adds no SDK API.
+
+
+## Ordered multiple destinations
+
+For 2..=8 stored destinations, supply every canonical URL in stored order:
+
+```sh
+applecider-cli schedule run --job jobs/note --allow-id VERIFIED_ID --timeout-ms 3000 ws://127.0.0.1:17777/ ws://127.0.0.1:17778/
+```
+
+Exact verified ID and fresh complete grant required. Missing subset, excess or
+canonical duplicates return `invalid-policy`, exit 2. Wrong ID, order or peer
+returns `permission-denied`, exit 2. Initial refusals leave intent unchanged,
+contact nobody. Single-peer output and G1/G2 limits remain unchanged.
+
+One nonblocking exclusive directory owner spans entire pass through final commit
+and cleanup. Peers run sequentially. Before every reservation and again after
+sync before contact, check stop, clock within `[due,expires)`, directory identities,
+private permissions, original verified event and exact grant. Each reservation
+commits current `unknown` plus unreserved `unstarted` suffix. Each result commits
+before next peer can reserve or contact. Ordinary rejected, unknown and unsent
+outcomes continue through already authorized pass. No outcome authorizes retry.
+
+Completed pass emits exactly one JSONL object:
+
+```json
+{"type":"schedule","action":"run","state":"attempted","id":"VERIFIED_ID","attempts":[{"relay":"CANONICAL_URL","outcome":"accepted","message":"ACK_TEXT"}],"error":null}
+```
+
+Array includes every stored destination in order. Exact matching ACK supplies
+accepted/rejected and original message, including empty strings and controls.
+Other messages null. Fresh show retains original G1 fields and adds identical
+`attempts`, never singular `attempt`. Exit 0 requires every acceptance, durable
+results, completed output and clean shutdown. Other completed outcomes exit 1.
+
+Operational abort stops entire pass. Writable stdout receives only static
+`type`, `action`, `error` object; inspect show for authoritative partial evidence.
+SIGINT returns `interrupted`, exit 1, retires current operation immediately and
+stops suffix. Matching ACK observed before stop may remain accepted/rejected;
+otherwise reserved unknown unless unsent proven. Signal owner spans transitions.
+Expiry/backward-before-due returns `expired`/`not-due`, exit 1. Clock, persistence
+or cleanup failure returns `storage-failed`, exit 1. Private directory recheck
+returns `invalid-policy`, exit 2. Invalid state returns `invalid-job`, exit 1.
+Persistence/cleanup failure takes precedence over interruption. Stop prevents
+renewed dispatch. Active permission/window change cannot unsend bytes; current
+bounded attempt drains, saves only through trusted storage, then stops suffix.
+
+Version 3 state extends original six-element envelope with ordered
+`[[outcome,message],...]`. Only attempted multi state permits 4 MiB storage bound;
+G1/G2 remain at 524288 bytes. Output also stays below 4 MiB without truncation.
+Conservative bound: eight ACK messages each decode to at most 65536 bytes;
+JSON/control encoding costs at most six bytes per decoded byte, totaling
+3145728 bytes. Original EVENT encoding at most 65536 bytes; nested state string
+costs at most twice that, 131072 bytes. Show event/control encoding costs at most
+393216 bytes. Canonical loopback URLs, u64 times, fixed fields and envelopes add
+less than 4096 bytes. State stays below 3280896; show below 3543040, including
+newline. Input over ceiling fails closed, including otherwise valid JSON followed
+by whitespace. Per-frame and original-event caps unchanged.
+
+Any durable reservation makes run/cancel return `already-attempted`, exit 1,
+including unknown, unsent and unstarted suffix. No repair, continuation or reset.
+Before rename failure retains previous complete snapshot. Uncertain directory
+sync after rename may expose complete pre/post snapshot only. Crash after ACK
+before result save leaves unknown. Output failure preserves commits. Each peer
+gets its own timeout plus existing two-second transport shutdown; output budget
+500 ms, diagnostics 50 ms. No filesystem-call real-time guarantee or power-loss
+claim. Linux owned-loopback verification only.

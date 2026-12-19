@@ -30,11 +30,11 @@ Exit 0 iff all accepted; 1 otherwise; 2 invalid usage/input before contact.
 schedule create --job PATH --due UNIX_SECONDS --expires UNIX_SECONDS URL [URL ...]
 schedule show --job PATH
 schedule cancel --job PATH
-schedule run --job PATH --allow-id ID --timeout-ms MS URL
+schedule run --job PATH --allow-id ID --timeout-ms MS URL [URL ...]
 Linux private existing parent required. Stored intent grants no execution permission.
 Create verifies one pre-signed object through EOF. Same publication input/wire/URL bounds.
 Show prints exact event and policy; cancel durable/idempotent. No path replacement.
-Run: fresh exact ID/sole destination grant, due <= now < expires, one durable attempt.
+Run: fresh exact ID/complete ordered destination grant, due <= now < expires, one durable attempt.
 Attempted jobs never resend or cancel. No signing, daemon or retry. See docs/schedule.md.
 
 verify [--jsonl]: offline signed event verification, no relay access.
