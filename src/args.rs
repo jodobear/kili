@@ -27,6 +27,14 @@ JSONL per destination: type, relay, id, outcome, message.
 Outcomes: accepted, rejected, unsent, unknown. Unknown never permits retry.
 Exit 0 iff all accepted; 1 otherwise; 2 invalid usage/input before contact.
 
+schedule create --job PATH --due UNIX_SECONDS --expires UNIX_SECONDS URL [URL ...]
+schedule show --job PATH
+schedule cancel --job PATH
+Linux offline intent only. Private existing parent required; no execution permission.
+Create verifies one pre-signed object through EOF. Same publication input/wire/URL bounds.
+Show prints exact event and policy; cancel durable/idempotent. No path replacement.
+No signing, relay contact, daemon, dispatch or retry. See docs/schedule.md.
+
 verify [--jsonl]: offline signed event verification, no relay access.
 One object through EOF, or one object per LF-delimited line. <=65536 input bytes.
 JSONL indexes start at 1; invalid records exit 1, usage 2, all valid 0.
@@ -42,6 +50,7 @@ Example:
 ";
 
 pub enum Command {
+    Schedule(Vec<String>),
     Request(Box<Args>),
     Verify { jsonl: bool },
 }
@@ -62,6 +71,7 @@ impl Args {
             || args == ["req", "--help"]
             || args == ["publish", "--help"]
             || args == ["verify", "--help"]
+            || args == ["schedule", "--help"]
         {
             return Ok(None);
         }
@@ -72,9 +82,12 @@ impl Args {
                 _ => Err("expected verify [--jsonl]; use --help"),
             };
         }
+        if args.first().map(String::as_str) == Some("schedule") {
+            return Ok(Some(Command::Schedule(args.into_iter().skip(1).collect())));
+        }
         let publish = args.first().map(String::as_str) == Some("publish");
         if !publish && args.first().map(String::as_str) != Some("req") {
-            return Err("expected req, publish or verify; use --help");
+            return Err("expected req, publish, verify or schedule; use --help");
         }
         let (mut author, mut kind, mut limit, mut timeout) = (None, None, None, None);
         let mut urls = Vec::new();
@@ -107,20 +120,11 @@ impl Args {
                 if arg.starts_with('-') {
                     return Err("unknown option");
                 }
-                let address = arg
-                    .strip_prefix("ws://")
-                    .ok_or("loopback ws URL required")?;
-                let port = address
-                    .strip_prefix("127.0.0.1:")
-                    .or_else(|| address.strip_prefix("[::1]:"))
-                    .and_then(|s| s.strip_suffix('/'))
-                    .ok_or("expected ws://127.0.0.1:PORT/ or ws://[::1]:PORT/")?;
-                number(port, 65535)?;
-                let url = RelayIdentity::try_new(&arg).map_err(|_| "invalid relay URL")?;
-                if urls.iter().any(|s| s == url.as_str()) {
+                let url = relay_url(&arg)?;
+                if urls.iter().any(|s| s == &url) {
                     return Err("duplicate relay URL");
                 }
-                urls.push(url.as_str().to_owned());
+                urls.push(url);
                 if urls.len() > 8 {
                     return Err("at most 8 relays");
                 }
@@ -177,4 +181,20 @@ fn number(s: &str, max: u64) -> Result<u64, &'static str> {
         return Err("integer out of bounds");
     }
     Ok(n)
+}
+
+// Explicit input port is required even though canonical port 80 disappears.
+pub fn relay_url(arg: &str) -> Result<String, &'static str> {
+    let address = arg
+        .strip_prefix("ws://")
+        .ok_or("loopback ws URL required")?;
+    let port = address
+        .strip_prefix("127.0.0.1:")
+        .or_else(|| address.strip_prefix("[::1]:"))
+        .and_then(|s| s.strip_suffix('/'))
+        .ok_or("expected ws://127.0.0.1:PORT/ or ws://[::1]:PORT/")?;
+    number(port, 65535)?;
+    RelayIdentity::try_new(arg)
+        .map(|url| url.as_str().to_owned())
+        .map_err(|_| "invalid relay URL")
 }

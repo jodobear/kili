@@ -50,7 +50,7 @@ sdk = [p["manifest_path"] for p in packages if p["name"] == "applecider"]
 if sdk != [str(Path("../sdk/Cargo.toml").resolve())]:
     raise SystemExit(f"Unexpected SDK resolution: {sdk}")
 PY
-for suite in process live_process publish_process verify_process; do
+for suite in process live_process publish_process verify_process schedule_process schedule_storage; do
   cargo test --locked --offline --test "$suite" | tee "$work/results-$suite"
   grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$work/results-$suite" ||
     { echo "No $suite tests passed" >&2; exit 1; }
