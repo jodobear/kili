@@ -1,4 +1,5 @@
 use super::*;
+use crate::process_test::GuardedSpawn;
 use std::sync::atomic::{AtomicUsize, Ordering};
 pub(super) struct Scratch(pub(super) PathBuf);
 impl Scratch {
@@ -366,7 +367,7 @@ async fn sigkill_at_durable_start_and_after_matching_ack_never_resends() {
             .kill_on_drop(true);
             cmd
         };
-        let mut child = command(mode).spawn().unwrap();
+        let mut child = command(mode).guarded_spawn().unwrap();
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
         let barrier = async {
             loop {
@@ -406,7 +407,7 @@ async fn sigkill_at_durable_start_and_after_matching_ack_never_resends() {
         .await
         .unwrap();
         child.kill().await.unwrap(); // Tokio kill sends SIGKILL and reaps.
-        let shown = command("show").output().await.unwrap();
+        let shown = command("show").guarded_output().await.unwrap();
         assert!(shown.status.success());
         let output = String::from_utf8(shown.stdout).unwrap();
         let row: Value = output
@@ -418,7 +419,7 @@ async fn sigkill_at_durable_start_and_after_matching_ack_never_resends() {
             row["attempt"],
             json!({"relay":opts.relays[0], "outcome":"unknown", "message":null})
         );
-        let rerun = command("rerun").output().await.unwrap();
+        let rerun = command("rerun").guarded_output().await.unwrap();
         assert_eq!(rerun.status.code(), Some(1));
         assert!(
             String::from_utf8(rerun.stdout)

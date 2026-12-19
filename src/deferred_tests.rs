@@ -1,4 +1,5 @@
 use super::*;
+use crate::process_test::GuardedSpawn;
 use futures::FutureExt;
 use std::{cell::Cell, os::unix::fs::PermissionsExt, rc::Rc};
 fn fixture() -> Event {
@@ -824,7 +825,7 @@ async fn fresh(path: &Path, mode: &str) -> Value {
     fresh_status(path, mode, if mode == "show" { 0 } else { 1 }).await
 }
 async fn fresh_status(path: &Path, mode: &str, expected_exit: i32) -> Value {
-    let mut process = child(path, mode).spawn().unwrap();
+    let mut process = child(path, mode).guarded_spawn().unwrap();
     drop(process.stdin.take());
     let out = tokio::time::timeout(Duration::from_secs(3), process.wait_with_output())
         .await
@@ -875,14 +876,13 @@ async fn retire_trial(trial: Trial) {
         "queued late contact"
     );
     let addr = trial.peer.local_addr().unwrap();
-    drop(trial);
-    assert!(
-        tokio::time::timeout(Duration::from_secs(1), tokio::net::TcpStream::connect(addr))
-            .await
-            .unwrap()
-            .is_err(),
-        "listener survived teardown"
-    );
+    crate::process_test::retire(|| {
+        drop(trial);
+        assert!(
+            std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err(),
+            "listener survived teardown"
+        );
+    });
 }
 async fn fault_recovery(trial: &Trial) {
     let expected = Job::read(&trial.opts.job).unwrap();
@@ -916,7 +916,7 @@ async fn fault_recovery(trial: &Trial) {
 async fn owner_actual_sigkill_claim_reply_signed_recovery_no_repeat() {
     for mode in ["claim", "reply", "signed", "reserved", "ack"] {
         let trial = Trial::new().await;
-        let mut process = child(&trial.opts.job, mode).spawn().unwrap();
+        let mut process = child(&trial.opts.job, mode).guarded_spawn().unwrap();
         let pid = process.id().unwrap();
         let mut stderr = tokio::io::BufReader::new(process.stderr.take().unwrap());
         let mut stdout = tokio::io::BufReader::new(process.stdout.take().unwrap());
@@ -956,7 +956,7 @@ async fn owner_actual_sigkill_claim_reply_signed_recovery_no_repeat() {
         assert!(
             tokio::process::Command::new("kill")
                 .args(["-KILL", &pid.to_string()])
-                .status()
+                .guarded_status()
                 .await
                 .unwrap()
                 .success()
@@ -1009,10 +1009,10 @@ async fn owner_actual_sigkill_claim_reply_signed_recovery_no_repeat() {
 async fn owner_simultaneous_initial_executors_one_prompt_and_nonblocking_loser() {
     for (reverse, expire) in [(false, false), (true, false), (false, true), (true, true)] {
         let trial = Trial::new().await;
-        let mut a = child(&trial.opts.job, "race").spawn().unwrap();
+        let mut a = child(&trial.opts.job, "race").guarded_spawn().unwrap();
         let mut b = child(&trial.opts.job, "race")
             .env("G4_TEST_CORRELATION", "b".repeat(64))
-            .spawn()
+            .guarded_spawn()
             .unwrap();
         let mut ae = tokio::io::BufReader::new(a.stderr.take().unwrap());
         let mut be = tokio::io::BufReader::new(b.stderr.take().unwrap());

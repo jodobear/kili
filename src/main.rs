@@ -226,3 +226,6 @@ async fn main() {
     };
     std::process::exit(code);
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod process_test;

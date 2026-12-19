@@ -1,4 +1,5 @@
 use super::*;
+use crate::process_test::GuardedSpawn;
 use futures::{FutureExt, SinkExt, StreamExt};
 use std::{
     cell::Cell,
@@ -605,7 +606,7 @@ async fn killed_after_reservation_and_observed_ack_at_both_indices_never_restart
                 .kill_on_drop(true);
                 cmd
             };
-            let mut child = command(mode).spawn().unwrap();
+            let mut child = command(mode).guarded_spawn().unwrap();
             let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
             let barrier = async {
                 loop {
@@ -628,10 +629,11 @@ async fn killed_after_reservation_and_observed_ack_at_both_indices_never_restart
                 .await
                 .unwrap()
                 .unwrap();
-            let shown = tokio::time::timeout(Duration::from_secs(3), command("show").output())
-                .await
-                .unwrap()
-                .unwrap();
+            let shown =
+                tokio::time::timeout(Duration::from_secs(3), command("show").guarded_output())
+                    .await
+                    .unwrap()
+                    .unwrap();
             assert!(shown.status.success());
             let row: Value = String::from_utf8(shown.stdout)
                 .unwrap()
@@ -642,10 +644,11 @@ async fn killed_after_reservation_and_observed_ack_at_both_indices_never_restart
             t.snapshot(&partial(index, true, false));
             let before = fs::read(t.opts.job.join("state.json")).unwrap();
             for action in ["run", "cancel"] {
-                let out = tokio::time::timeout(Duration::from_secs(3), command(action).output())
-                    .await
-                    .unwrap()
-                    .unwrap();
+                let out =
+                    tokio::time::timeout(Duration::from_secs(3), command(action).guarded_output())
+                        .await
+                        .unwrap()
+                        .unwrap();
                 assert_eq!(out.status.code(), Some(1));
                 assert!(
                     String::from_utf8(out.stdout)
@@ -959,9 +962,13 @@ async fn cleanup_owner_cancelled_network_retires_and_refuses_final_success() {
             .iter()
             .map(|p| p.local_addr().unwrap())
             .collect::<Vec<_>>();
-        drop(t);
-        for addr in addresses {
-            assert!(tokio::net::TcpStream::connect(addr).await.is_err());
-        }
+        crate::process_test::retire(|| {
+            drop(t);
+            for addr in addresses {
+                assert!(
+                    std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err()
+                );
+            }
+        });
     }
 }
