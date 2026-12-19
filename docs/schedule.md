@@ -1,6 +1,6 @@
 # Scheduled publication
 
-Linux CLI, private issue #8 G1/G2/G3. Store verified pre-signed event, inspect after
+Linux CLI, private issue #8 G1/G2/G3/G4. Store verified pre-signed event, inspect after
 restart, cancel before attempt. Intent grants no execution permission. Explicit
 foreground `run` authorizes one ordered pass over every stored destination. No daemon,
 background executor, retries, keys or signing.
@@ -37,7 +37,7 @@ Every scored command emits one LF-terminated JSON object. Create/cancel success:
 {"type":"schedule","action":"cancel","state":"cancelled","id":"VERIFIED_ID","error":null}
 ```
 
-Show success adds `due`, `expires`, `relays` and `event`. Only explicit show prints
+Show success adds `due`, `expires`, `relays` and `event`. For legacy signed mode, only explicit show prints
 event content. Cancel remains idempotent before attempt; cancelled jobs retain original event and
 policy. Create never replaces an occupied path, even empty dirs or cancelled jobs.
 
@@ -216,3 +216,98 @@ before result save leaves unknown. Output failure preserves commits. Each peer
 gets its own timeout plus existing two-second transport shutdown; output budget
 500 ms, diagnostics 50 ms. No filesystem-call real-time guarantee or power-loss
 claim. Linux owned-loopback verification only.
+
+## Deferred signature through private host pipes
+
+G4 adds explicit `--mode sign-later` to `create` and `run`. Existing signed-job
+commands retain their rows and behavior. `show` and `cancel` detect stored mode.
+
+```text
+schedule create --mode sign-later --job PATH --due UNIX_SECONDS --expires UNIX_SECONDS URL [URL ...]
+schedule run --mode sign-later --job PATH --allow-id ID --allow-pubkey PUBKEY --correlation HEX64 --signer-stdio --signer-timeout-ms MS --timeout-ms MS URL [URL ...]
+```
+
+Create consumes exactly `pubkey`, `created_at`, `kind`, `tags`, `content` through
+EOF. Reject missing/unknown/duplicate fields, signed objects, invalid encodings,
+empty tags and trailing input. Input and prospective SDK EVENT each <=65536 bytes.
+Existing rust-nostr computes expected ID. Preserve original timestamp, text and
+tag order. No signing authority, correlation or endpoint stored at creation.
+
+Fresh run requires expected ID/key, complete ordered destinations and fresh
+64-character lowercase-hex correlation. Each timeout is ASCII decimal 1..=60000ms.
+Host must independently authorize intent and destinations. Copying stored values
+into argv establishes no independent permission check.
+
+Host supplies two exclusive private per-child pipes, initially empty. CLI checks
+pipe type/access; regular files, sockets and terminals refuse before claim.
+Pipe checks cannot establish anonymous origin, freshness or exclusive peer
+identity. Host owns those preconditions and closes unrelated inherited copies.
+Nonblocking registration affects duplicated descriptors sharing their open-file
+description. Reserve these endpoints for this exchange.
+
+CLI durably consumes execution claim before writing any request byte. Under same
+nonblocking directory lock, it rechecks current paths, permissions, exact state,
+grant, stop and wall window after claim sync. Refusal retains consumed claim,
+unknown signer and empty attempts. No second prompt after failure or crash.
+
+Stdout first emits one LF-terminated request with exactly these fields:
+
+```json
+{"type":"sign-request","version":1,"correlation":"HEX64","mode":"sign-later","id":"ID","pubkey":"PUBKEY","draft":{"pubkey":"PUBKEY","created_at":1700000000,"kind":1,"tags":[],"content":"text"},"due":0,"expires":18446744073709551615,"relays":["ws://127.0.0.1:17777/"]}
+```
+
+Host first validates full request, current permission and actual signer
+availability. It then supplies one response on stdin, closes input and keeps
+draining stdout until CLI exits. Supported responses:
+
+```json
+{"type":"sign-response","version":1,"correlation":"HEX64","status":"signed","event":{"id":"ID","pubkey":"PUBKEY","created_at":1700000000,"kind":1,"tags":[],"content":"text","sig":"SIG"}}
+{"type":"sign-response","version":1,"correlation":"HEX64","status":"denied"}
+{"type":"sign-response","version":1,"correlation":"HEX64","status":"unavailable"}
+```
+
+Response requires LF after complete object, then optional JSON whitespace through
+EOF. Unknown, duplicate and escaped-duplicate members refuse. Invalid complete
+frames terminate without waiting for EOF. Valid response cannot dispatch before
+EOF. Request/reply caps each 131072 encoded wire bytes, including LF and trailing
+whitespace. Escaped equivalents can exceed cap. First excess byte terminates.
+One monotonic signer deadline covers request write, reply read and EOF. Deadline
+wins ready-response tie. Partial/failed request output suppresses terminal stdout
+record, preserving static stderr and durable evidence for fresh `show`.
+
+SDK verifies supplied signed event. All five original values, key and ID must
+match frozen intent. Successful reply is host's current permission/availability
+attestation. Correlation is not cryptographic authentication; event signature
+proves no current key possession. Fixture replay tests verification and IPC only.
+CLI launches no signer. Host owns signer cancellation/reaping; timeout or lost
+reply cannot establish external signing stopped.
+
+After valid reply, recheck current policy/window/stop, persist exact signed event,
+then recheck after sync. Only then enter existing ordered G3 reservation/send/save
+owner. One signature across all destinations. Driver/contact cannot precede
+verified reply and signed persistence. Per-peer unknown reservation precedes
+contact. Operational failure stops suffix; ordinary mixed outcomes continue.
+Cleanup/storage failure outranks stop. No retry, resumed suffix or saved-signature
+dispatch on fresh invocation.
+
+New-mode success rows add `mode: "sign-later"`. Show always includes `draft`,
+`event`, `signer`, `signer_error`, `attempts` alongside ID/window/destinations.
+`event` stays null until signed result saved. Signer states: `unrequested` before
+claim; `unknown` after interrupted claim; `failed` after durable signer failure;
+`signed` with exact saved event. `signer_error` holds static failure code only for
+failed signer. Show state is `consumed` before reservation, `attempted` thereafter.
+Run success uses ordered G3 attempts array even for single destination.
+
+Denied reply returns exit2/`permission-denied`; unavailable or empty EOF returns
+exit1/`signer-unavailable`; signer deadline returns exit1/`signer-timeout`;
+invalid reply returns exit2/`invalid-signer-response`. Pending SIGINT records
+exit1/`interrupted`; SIGKILL recovers consumed/unknown. Any consumed job refuses
+run/cancel with exit1/`already-consumed`. No attempts fabricated before reservation.
+Failed terminal output preserves committed signed event/outcomes.
+
+G4 storage uses separate versioned array, unsigned intent plus computed ID,
+optional exact signed event, signer evidence and optional ordered attempts.
+No placeholder signature persisted. Existing storage caps/atomic commits apply.
+Every read revalidates draft and any signed event. No power-loss, hostile
+same-UID/ancestor race, filesystem real-time or cross-platform guarantee.
+Specific hardware/NIP-46/extension signer integration remains untested.

@@ -328,3 +328,60 @@ with `-O`; run fresh trusted publication/read handoffs through corrected supervi
 
 Schedule help regression checks `URL [URL ...]` and complete ordered grant wording,
 plus unchanged create/show/cancel syntax. Original G1/G2 process assertions remain.
+
+## Deferred-signature checks
+
+`dev/check-g4` builds current CLI, sets required trusted binary/test-root inputs,
+then runs all native targets plus additive `g4-acceptance` feature serially.
+Original nine SDK replay gates remain. Parent replay must separately run additive
+G4 command against combined candidate. Existing CI gates unchanged; enabling new
+G4 CI invocation remains coordinator's integration work.
+
+Frozen `acceptance/g4.rs`, SHA256
+`f6a64eb75d9a670bd954c7f19e9ab60eedb47d6843703159a7dc4f64ef11d93f`,
+owns 47 cases. Fixtures copied byte-for-byte from reviewed independent acceptance.
+Opt-in target requires `CLI_UNDER_TEST` and private `SCHEDULE_TEST_ROOT`; command
+sets both. Serial execution prevents concurrent ephemeral-port reuse from
+invalidating frozen listener-refusal observations. Failed parallel run retained
+outside repo; no frozen assertion changed. Independent standalone runner remains
+separate from local command.
+
+```sh
+dev/check-g4
+cargo test --locked --offline --bin applecider-cli deferred:: -- --test-threads=1
+cargo test --locked --offline --test deferred_process -- --test-threads=1
+```
+
+Binary tests exercise real owner with compile-time-only pipe, clock, stop,
+checkpoint and supplied-grant revision hooks. Claim/signed-result commit faults
+cover write/file-sync/rename/directory-sync. Post-claim stop, clock/window,
+parent/job/state permissions/identities, frozen intent and ID/key/destination grant
+changes must emit zero request bytes, no reservation/contact. Fresh processes
+show consumed/unknown, refuse run/cancel. Positive owner observes durable signed
+snapshot separately before first reservation.
+
+Controlled Tokio time polls real pipe adapter before/at deadline. Tests witness
+actual partial request bytes with measured backpressure, keep same deadline
+through write/read/EOF, reject ready-response tie, missing LF/EOF and partial
+frames. Invalid first frame remains terminal while host pipe stays open.
+Actual input/SDK EVENT byte limits and text encodings have direct regressions.
+
+Owned child tests SIGKILL after claim, reply, signed save, reservation and matching
+ACK before outcome save. Fresh-process recovery preserves consumed or attempted
+unknown evidence and refuses repeats. Two actual executors gate immediately
+before real lock, release together, hold winner at request and require exactly
+one prompt plus nonblocking loser. Both release orders and controlled expiry
+while waiting covered. Ignored child helper runs only through owning tests.
+
+Default-native `deferred_process` checks broken request pipe and broken/blocked
+terminal output after real EVENT/ACK, bounded exits, saved outcomes, refused
+restarts and owned listener closure. Existing G3 barrier loops now include final
+peer; actual failed shutdown-result tests add final-peer cases with/without stop.
+No product fault flags, new signing or host signer launch.
+
+Mutation evidence must distinguish exact row failures, forbidden request/contact,
+combined decision bypasses and hook sensitivity. Simple event-comparator deletion
+still encounters independent grant refusal; combined binding bypass tests actual
+forbidden contact. Separate signed-save/order and post-sync permission/window
+bypasses require runtime kills. Independent adjudication remains mandatory; local
+nonzero result alone grants no equivalence waiver or completion verdict.
