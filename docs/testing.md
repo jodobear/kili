@@ -443,9 +443,11 @@ socket retirement and first/final peer refusal asserted. This is injected task
 cancellation, not naturally reproduced transport close error or shutdown timeout.
 Existing successful-result rewrite tests retain separate result-consumer scope.
 
-Default native tests retain concurrency. Shared test FD leases permit concurrent
-process starts; exclusive lease covers only last-listener drop and immediate
-refusal check. This excludes fork/exec inheritance window identified by separate
+Default native tests retain concurrency. Binary-unit and `deferred_process`
+executables each include same test FD owner. All child starts and last-listener
+retirement checks within each executable share its lock. Read leases permit
+concurrent process starts; exclusive lease covers only last-listener drop and
+immediate refusal check. This excludes fork/exec inheritance window identified by separate
 diagnosis. Retained duplicate-listener positive still connects, then refuses after
 last duplicate drops. No close retry, settling delay or weaker assertion.
 
@@ -454,3 +456,17 @@ indices retain protection. Require explicit index2 refused contact. Signed-save
 mutant from first handoff demonstrates missing separate signed-save phase.
 Reservation commit still includes signed event; that mutant does not establish
 contact before any durable signed event. Earlier evidence remains preserved.
+
+
+Integration FD regression runs actual CLI help start and actual integration
+listener retirement under scoped probes. Probes require owner reached while
+correct lease held. Red stages distinguish bypassed start from bypassed
+retirement; final concurrent and serial target retain every existing case.
+Shared retained-listener control still detects deliberately open duplicate.
+Separate deterministic inherited-FD probe retained unchanged outside repo.
+No sleep, retry, whole-test serialization or production option added.
+
+```sh
+cargo test --locked --offline --test deferred_process
+cargo test --locked --offline --test deferred_process -- --test-threads=1
+```
