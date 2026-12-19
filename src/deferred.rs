@@ -191,7 +191,7 @@ pub(super) fn decode(a: &[Value]) -> Result<Job> {
                 attempt.outcome.as_str(),
                 "accepted" | "rejected" | "unknown" | "unsent" | "unstarted"
             ) || (unstarted && attempt.outcome != "unstarted")
-                || (attempt.outcome == "unstarted" && attempt.message.is_some())
+                || !attempt_message_valid(&attempt.outcome, attempt.message.as_deref())
             {
                 return Err("invalid-job");
             }
