@@ -378,6 +378,13 @@ async fn integration_start_and_listener_retirement_use_shared_owner() {
     let (child, startup) = started.unwrap();
     assert!(finish(child).await.status.success());
     drop(startup);
+    let (output, output_observed) =
+        process_test::probe_start(command(&["--help".into()]).guarded_output()).await;
+    assert!(output.unwrap().status.success());
+    assert!(
+        output_observed,
+        "integration output bypassed shared FD owner"
+    );
     let ((), retire_observed) = process_test::probe_retirement(retire_peer(peer)).await;
     assert!(
         start_observed,

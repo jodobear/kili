@@ -228,4 +228,7 @@ async fn main() {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod process_test;
+mod process_test {
+    include!("process_test.rs");
+    include!("process_test_tests.rs");
+}

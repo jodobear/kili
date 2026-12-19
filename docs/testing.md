@@ -15,11 +15,12 @@ Keep each checkout's `CARGO_TARGET_DIR` separate.
 
 `tests/process.rs` starts real CLI processes and independent owned loopback
 WebSocket peers. No public relay, nested Cargo build or external evaluator.
-14 Linux cases cover immediate signed events, empty EOSE, dedup and ordering,
+Linux cases cover immediate signed events, empty EOSE, dedup and ordering,
 post-filter limits, forged/unmatched/undecodable events, separate clean and
 timed-out sources, CLOSED/disconnect, validation before contact, help,
-broken stdout, redirects and SIGINT cleanup. SIGINT case requires Unix `kill`;
-non-Linux Unix runs eleven, other platforms ten. Peers observe socket teardown under deadlines.
+broken stdout, redirects and SIGINT cleanup. SIGINT case requires Unix `kill`.
+Platform cfgs select supported cases.
+Peers observe socket teardown under deadlines.
 Additional regressions check JSONL bytes and exact decoded signed events,
 tags and CLOSED reasons with ESC, DEL, C1, literal backslashes and Unicode.
 Linux cases reject raw invalid UTF-8 arguments without contact and exercise
@@ -39,7 +40,6 @@ dev/check-sdk ../rustic-applesauce b2f71b8a948208599e9f2e0fbb74ab01863a9941
 dev/check-sdk ../rustic-applesauce "$SDK_CANDIDATE"
 ```
 
-For the earlier comparison, use `59b78f4481d059bbb658b520f5ee93cf2a2bac59`.
 Use reviewed code only. Replay can access private sources. Save the command,
 printed revisions, environment and suite output privately before discarding logs.
 Mock controls and prebuilt relay checks cannot establish SDK compatibility.
@@ -159,7 +159,7 @@ python3 -B dev/test-check-publish.py
 python3 -O -B dev/test-check-publish.py
 ```
 
-Seven native publication process tests cover [command contract](publish.md).
+Native publication process tests cover [command contract](publish.md).
 The `publication` scenario uses the signed event from `dev/publish.pinned.json`. Native tests use
 owned loopback peers, verify exact outbound EVENT, distinguish malformed and
 wrong-ID OK from a later correct ACK, preserve accepted/rejected text and
@@ -186,7 +186,7 @@ python3 -B dev/check-publish \
 ```
 
 Use fresh output directory. Runner verifies binary and pinned fixture hashes
-before startup. Twenty-one cases cover acceptance/rejection/lost reply/silence,
+before startup. Cases cover acceptance/rejection/lost reply/silence,
 mixed destinations, HTTP rejection, input invalidity, total-input limits and
 actual SDK EVENT sizes 65536/65537. Complete stdin write/flush/close required;
 broken delivery fails even if child otherwise returns expected exit 2. This
@@ -195,10 +195,8 @@ counts, exact argv and cleanup evidence. Existing deadlines: ready 4 seconds,
 operation 700 ms, CLI 8 seconds, relay stop 3 seconds, output 1 MiB per stream.
 Successful cleanup requires reaping and listener refusal. No external contacts.
 
-Current SDK pin: `b2f71b8a948208599e9f2e0fbb74ab01863a9941`.
-Adopts merged pooled-read driver fairness fix. CLI wire/pressure deadlines stay
-unchanged. Independent review, downstream replay and joint integration checks
-remain separate from local publication work.
+SDK pin: `b2f71b8a948208599e9f2e0fbb74ab01863a9941`.
+Use downstream replay before adopting another SDK revision.
 
 
 ## Offline verification
@@ -207,7 +205,7 @@ remain separate from local publication work.
 cargo test --locked --offline --test verify_process -- --test-threads=1
 ```
 
-Frozen independent `tests/verify_process.rs` checks seven Linux process cases:
+Independent `tests/verify_process.rs` checks Linux process cases:
 pretty/single/duplicate records, flush before next input, malformed/UTF-8 recovery,
 every signed-field edit, strict fields/escaped duplicates, exact byte boundaries,
 empty/usage and output failure. Fixture has valid 65527-byte object whose EVENT
@@ -223,12 +221,12 @@ review, downstream SDK archive replay and CI.
 
 ## Offline schedule intent
 
-`cargo test --locked --offline --test schedule_process` runs twelve sealed process
+`cargo test --locked --offline --test schedule_process` runs sealed process
 cases plus native SIGINT regression, fixture control included. Exact event/policy across restart, idempotent
 cancel, EOF gating, decimal/window/destination policy, input/wire bounds, strict
 input, exclusive creation, private parent, invalid job and failed stdout.
 
-`cargo test --locked --offline --test schedule_storage` runs ten Linux storage
+`cargo test --locked --offline --test schedule_storage` runs Linux storage
 regressions. Staged incomplete create/cancel, directory-inode locking against real
 CLI contenders, corruption, forged/duplicate stored event, symlink/directory/socket/
 FIFO state. Five-second process deadline exposes blocking special-file opens.
@@ -246,12 +244,12 @@ Parent owns independent review and actual downstream replay.
 
 Frozen independent `tests/schedule_run_process.rs`, SHA256
 `1fc778395112e2c1db5c50f17b84219054aeb3b0182cf2ad67e50affe25725e2`,
-owns 18 process cases. Accepted/rejected/unknown/unsent, exact signed EVENT and ACK,
+owns sealed process cases. Accepted/rejected/unknown/unsent, exact signed EVENT and ACK,
 wrong/malformed ACK, silent timeout, window/grant/destination refusals, contention,
 SIGKILL after receipt, durable show, attempted cancel refusal, zero resends.
 Positive protocol progress gates on receipt, never sleep.
 
-`tests/schedule_run_controls.rs` adds four independent groups for malformed argv,
+`tests/schedule_run_controls.rs` adds independent groups for malformed argv,
 corrupt/nonprivate state, accepted-with-failed-stdout and SIGINT after receipt.
 Binary schedule tests use compile-time-only hooks for due-1/due/expires-1/expires,
 permission revocation before and after durable start, terminal-write failure, plus
@@ -279,7 +277,7 @@ control before diagnosing signal code. Native result never waives required check
 ## Ordered schedule destinations
 
 Sealed additive `acceptance/g3.rs` runs through `schedule_run_process` alongside
-all 18 frozen G2 cases. Original G1 remains 13 cases. G3 checks exact ordered
+frozen G2 cases. G3 checks exact ordered
 grants, eight peers, mixed continuation, HTTP denial, contention, SIGINT at both
 indices, crash evidence, aggregate ACKs and failed output. Two guard controls
 prove concurrent later-contact detection and normal release. Sealed source SHA256
@@ -318,13 +316,11 @@ unstarted, reserve/contact nobody later and refuse restart. Existing checkpoint
 controls remain; they establish checkpoint propagation only. They cannot replace
 failed-publication-result coverage.
 
-Delete only multi-path production `!result.shutdown_ok` refusal in disposable
-source copy, retain every checkpoint. All four new cases must fail independently;
-previous 24 unit cases passed against that deletion in independent review.
-Original eight mutation claims split into seven production-risk kills plus one
-hook-only kill. New actual-gate mutation supplies missing production coverage.
-Mutation runs own initially empty targets; clear app artifacts before rebuilding
-changed source/tests. Require fresh compilation and nonempty runtime failures.
+For mutation checks, delete the multi-path production `!result.shutdown_ok`
+refusal in a disposable copy while retaining checkpoints. Each
+`actual_shutdown_failure` case must fail at runtime. Use separate targets and
+require fresh application compilation. Checkpoint controls alone cannot establish
+coverage of the actual publication result.
 
 `python3 -B dev/test-check-relay.py` and `python3 -O -B dev/test-check-relay.py`
 retain interrupted `Thread.start` with non-null identity and independent retire,
@@ -376,9 +372,8 @@ Frozen `acceptance/g4.rs`, SHA256
 owns 47 cases. Fixtures copied byte-for-byte from reviewed independent acceptance.
 Opt-in target requires `CLI_UNDER_TEST` and private `SCHEDULE_TEST_ROOT`; command
 sets both. Run serially. Frozen closure oracle reconnects to recently released
-ephemeral ports; parallel run produced listener-refusal failures. Cause remains
-unconfirmed. Failed parallel run retained outside repo; no assertion changed. Independent standalone runner remains
-separate from local command.
+ephemeral ports; parallel listener-refusal failures remain unresolved. Preserve sealed
+assertions. Independent standalone runner remains separate from local command.
 
 Binary tests exercise real owner with compile-time-only pipe, clock, stop,
 checkpoint and supplied-grant revision hooks. Claim/signed-result commit faults
@@ -415,66 +410,46 @@ bypasses require runtime kills. Independent adjudication remains mandatory; loca
 nonzero result alone grants no equivalence waiver or completion verdict.
 
 
-## Deadline completion and matrix follow-up
+## Signer deadline, persistence and cleanup controls
 
-Signer deadline checked again when work returns. Controlled tests poll real
-pipe/parser at deadline-minus-one, advance paused monotonic clock inside same
-verified work poll, require timeout at deadline/after. Before-deadline control
-succeeds. Owner recovery stays consumed/failed, event null, attempts empty,
-repeat refused. No wall-time tolerance substitutes for these observations.
+Controlled-time tests drive the real pipe/parser at one fixed Instant, including
+deadline-minus-one, deadline and after. A finish hook crosses the deadline within
+one successful work poll. Assert unchanged clock while bounded readiness polls
+remain pending; kernel data/EOF alone does not imply cached Tokio readiness.
+Require timeout at/after deadline and success before it. Recovery stays
+consumed/failed with null event, empty attempts and refused repeat.
 
-Claim and signed-save fault matrices now inspect complete fresh-process stdout
-through EOF and exact diagnostics. Continuous accept guard spans owner refusal,
-restoration and recovery. Queued accepts checked; listener closes and refuses.
-Pre-rename claim faults retain scheduled eligibility: fresh wrong-ID grant refuses
-without claim; explicit cancel succeeds. Consumed snapshots refuse run/cancel
-without byte changes. Positive phase-order case retained.
+Claim and signed-save matrices check complete fresh-process output through EOF,
+exact diagnostics and continuous contact guards through refusal and recovery.
+Pre-rename claim faults retain scheduled eligibility; consumed snapshots refuse
+run/cancel without changed bytes. Positive phase-order control remains required.
+Final-peer window/permission mutations must retain earlier-index checks and
+require explicit final-peer refused contact. Deleting signed-save alone leaves
+the reservation commit's signed event; it cannot establish contact before any
+durable signed event.
 
-Controlled stop covers partially blocked real request write, ready valid reply,
-deadline/stop tie and stop becoming ready inside reply poll before publication.
-Real CLI partial-request timeout uses trusted test-host exec with 4096-byte pipe,
-legal unsigned draft, actual partial bytes, no appended terminal row, failed
-consumed recovery and no repeat/contact. Test host launches CLI only.
+Stop controls cover blocked request write, ready valid reply, deadline tie and
+stop becoming ready within reply poll. Partial-request integration uses actual
+pipe backpressure and bytes; require bounded exit, no appended terminal row,
+failed consumed recovery, no repeat/contact. Cleanup injection cancels the actual
+owned task before join and observes JoinError. It establishes injected task
+cancellation, not a natural transport-close error or shutdown timeout. Keep
+successful-result rewrite tests separate.
 
-Cleanup-owner fault cancels actual owned network task after operation retirement
-and shutdown request, before join. Actual cancelled JoinError observed. Bounded
-socket retirement and first/final peer refusal asserted. This is injected task
-cancellation, not naturally reproduced transport close error or shutdown timeout.
-Existing successful-result rewrite tests retain separate result-consumer scope.
+Binary and integration starts hold shared FD leases through child output/exit.
+Release startup before another lease request. Race children must both reach
+barriers before either runs. Retirement watches for late contact while waiting
+for exclusive lease, checks kernel backlog, closes listeners and requires
+refusal. Signer tests inspect dispatch result/injected stage before host EOF;
+resume real time before bounded drain. Lock refusal leaves injected writer in
+`Execution`, unlike claim failure with the same `storage-failed` result.
 
-Binary tests and `deferred_process` each coordinate child starts with an async
-read/write lock. Concurrent starts hold shared leases through child output or
-exit. Spawn return alone left a listener reachable in parallel tests.
-Release each startup lease before requesting another lease. Both race
-children reach their own barriers before either receives permission to run.
-`guarded_output` bounds recovery startup and output together at three seconds.
-Timeout drops the child with kill-on-drop enabled.
-
-Deferred, multi-peer and integration tests watch for contact while waiting
-for exclusive retirement. Under that lease, check each nonblocking socket
-for queued connections, close it and require immediate refusal. Held-start
-controls cover late contact and quiet retirement. Scoped probes check the
-exclusive wait after job creation and before redispatch.
-
-Signer tests check the dispatch result and injected stage before waiting for
-host EOF. Lock refusal and claim failure can both return `storage-failed`.
-Only the former leaves the injected writer in `Execution`. After virtual
-protocol assertions, resume real time for the two-second pipe drain.
-
-Final-peer-only window/permission mutants bypass index2 checks only; earlier
-indices retain protection. Require explicit index2 refused contact. Signed-save
-mutant from first handoff demonstrates missing separate signed-save phase.
-Reservation commit still includes signed event; that mutant does not establish
-contact before any durable signed event. Earlier evidence remains preserved.
-
-
-Integration FD regression runs actual CLI help start and actual integration
-listener retirement under scoped probes. Probes require owner reached while
-correct lease held. Red stages distinguish bypassed start from bypassed
-retirement; final concurrent and serial target retain every existing case.
-Shared retained-listener control still detects deliberately open duplicate.
-Separate deterministic inherited-FD probe retained unchanged outside repo.
-No sleep, retry, whole-test serialization or production option added.
+Shared FD helpers live in `src/process_test.rs`. Their nine regressions run
+once through the binary's `src/process_test_tests.rs`; `deferred_process` uses
+the same helpers without repeating those tests. Both targets retain caller
+wiring probes for actual startup and listener retirement. Integration controls
+also cover queued contact and stalled-input child reaping. No sleep, retry,
+whole-test serialization or production option substitutes for these checks.
 
 ```sh
 cargo test --locked --offline --test deferred_process
@@ -491,8 +466,7 @@ sync. No earlier change or injected commit error. Accepted prefix/active ACK sta
 saved; suffix unstarted. Stop returns interrupted, expiry expired, private-policy
 revoke invalid-policy. Unchanged control completes all three accepted.
 
-Initial red reached final peer, saved all accepted ACKs, incorrectly returned
-success after permission revoke. Owner now revalidates private state after
+Owner revalidates private state after
 successful outcome save/cleanup, including final peer. Cleanup/storage refusal
 keeps precedence. Fresh show exact; fresh run/cancel already-attempted, bytes
 unchanged. Suffix and recovery use continuous accept guards; queued accepts and
@@ -503,27 +477,13 @@ or naturally observed fsync error.
 cargo test --locked --offline --bin applecider-cli terminal_save_transitions_all_indices -- --test-threads=1 --nocapture
 ```
 
-Remaining owner hook paths now explicitly retire their listeners. Reply/save
-negative matrix keeps lifecycle guard through refusal, permission restoration,
-fresh show/run/cancel; positive delivery permits only existing authorized phase,
-then guarded recovery. Five actual SIGKILL phases retain signal9 and exact
-recovery expectations; trailing stdout/stderr drained through bounded EOF before
-fresh checks. Initial-executor race verifies complete remaining stdout, guarded
-fresh recovery and listener retirement. Phase-order positive, direct backward
-clock and parser-only helper also retire explicitly.
+Owner hook paths retire listeners across refusal, permission restoration and
+fresh recovery. SIGKILL cases retain signal9 and exact recovered state. Drain
+trailing stdout/stderr through bounded EOF before fresh checks. Race, phase-order,
+backward-clock and parser controls also retire their owned listeners.
 
-Test pipe reads/EOF drains have local two-second bounds; fresh child output has
-existing three-second bound. Partial-request integration EOF drain also bounded.
-These limits do not preempt synchronous filesystem calls or replace external
-supervision. Parent owns external watchdog and abnormal child/process-group
-cleanup for owner executables. No new supervisor or production timeout flag.
-Retained executable paths/hashes, exact selections/counts/environment and separate
-watchdog handoff live with local evidence; normal `dev/check-g4` remains an
-in-process/local verification path, not proof of external abnormal retirement.
-
-Controlled-time tests drive real descriptor readiness with bounded pending polls
-at one fixed Instant. Kernel data/EOF does not guarantee Tokio's readiness cache
-already observed it on first poll. Driver asserts clock unchanged while pending;
-no timer-boundary tolerance or protocol retry. Verified finish hook still crosses
-exact deadline inside one successful work poll. Initial default-concurrent
-readiness failures retained separately; production deadline guard unchanged.
+Pipe reads/EOF drains have two-second bounds; guarded fresh child startup/output
+has three-second bound and kill-on-drop. These limits do not preempt synchronous
+filesystem calls. `dev/check-g4` verifies locally in-process; external watchdog
+and abnormal process-group cleanup need separate evidence. No new supervisor,
+production timeout flag or cross-platform claim.
