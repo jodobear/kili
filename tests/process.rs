@@ -260,18 +260,8 @@ async fn usage_rejected_before_any_contact() {
     );
 }
 
-#[tokio::test]
-async fn help_stable_and_no_contact() {
-    for a in [vec!["--help".into()], vec!["req".into(), "--help".into()]] {
-        let out = command(&a).output().await.unwrap();
-        assert!(out.status.success());
-        let text = String::from_utf8(out.stdout).unwrap();
-        assert!(text.starts_with("applecider-cli req --author HEX"));
-        assert!(text.contains("1..=1000"));
-        assert!(text.contains("Unlike nak:"));
-        assert!(out.stderr.is_empty());
-    }
-}
+#[path = "support/help.rs"]
+mod help;
 
 #[tokio::test]
 async fn broken_stdout_exits_and_releases_peer() {

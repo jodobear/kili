@@ -129,17 +129,20 @@ async fn stalled_stdout_returns_failure_with_all_results_saved() {
 
 #[tokio::test]
 async fn help_exposes_complete_ordered_schedule_grant() {
-    let out = finish(command(&["--help"]).spawn().unwrap()).await;
+    let out = finish(command(&["schedule", "--help"]).spawn().unwrap()).await;
     assert!(out.status.success());
     let help = std::str::from_utf8(&out.stdout).unwrap();
     assert!(help.contains("schedule run --job PATH --allow-id ID --timeout-ms MS URL [URL ...]\n"));
-    assert!(help.contains("fresh exact ID/complete ordered destination grant"));
+    assert!(help.contains("Host must independently authorize\n  exact ID and complete ordered destination list for every run after restart."));
     assert!(!help.contains("sole destination"));
     for line in [
         "schedule create --job PATH --due UNIX_SECONDS --expires UNIX_SECONDS URL [URL ...]",
         "schedule show --job PATH",
         "schedule cancel --job PATH",
     ] {
-        assert!(help.lines().any(|actual| actual == line));
+        assert!(
+            help.lines()
+                .any(|actual| actual.trim().strip_prefix("applecider-cli ") == Some(line))
+        );
     }
 }

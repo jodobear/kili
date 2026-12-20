@@ -2,6 +2,7 @@ mod args;
 #[cfg(unix)]
 mod checkpoint;
 mod event;
+mod help;
 mod live;
 mod publish;
 #[cfg(target_os = "linux")]
@@ -183,6 +184,13 @@ fn diagnostic(message: std::fmt::Arguments<'_>) {
     let _ = received.recv_timeout(Duration::from_millis(50));
 }
 
+fn write_help(text: &str) -> i32 {
+    match io::stdout().write_all(text.as_bytes()) {
+        Ok(()) => 0,
+        Err(_) => 1,
+    }
+}
+
 #[tokio::main(worker_threads = 2)]
 async fn main() {
     let parsed = std::env::args_os()
@@ -194,10 +202,8 @@ async fn main() {
         .collect::<Result<Vec<_>, _>>()
         .and_then(args::Args::parse);
     let code = match parsed {
-        Ok(None) => match io::stdout().write_all(args::HELP.as_bytes()) {
-            Ok(()) => 0,
-            Err(_) => 1,
-        },
+        Ok(None) => write_help(help::MAIN),
+        Ok(Some(args::Command::Help(text))) => write_help(text),
         Err(e) => {
             diagnostic(format_args!("applecider-cli: {e}"));
             2
