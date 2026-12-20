@@ -29,6 +29,23 @@ stdout failure. Configured stdio cases use spawn plus wait_with_output because
 Tokio Command::output replaces stdout/stderr with pipes.
 Child processes use kill-on-drop on failed checks. Finite command ignores stdin.
 
+The process target also runs `help::` regressions. Scoped help must finish with
+stdin held open, keep stderr empty, preserve malformed-usage refusal and fail on
+unwritable stdout. Independent checks require command-specific limits and
+uncertainty/authorization guidance. The main-help first line intentionally changed
+to a command index; finite request bounds and compatibility guidance remain in
+`req --help`.
+
+On Linux, every command-help example runs as its literal shell command against
+the Cargo-selected binary. Private fixture files supply signed events and host
+approval. Owned peers check filters, exact outbound events, ACKs and teardown.
+Cases include offline single/JSONL verification, finite reads, two live processes
+saving/restoring fresh checkpoints, publication, and schedule create/show/cancel/run.
+The restored live example receives no new event. Its retained event must come
+from the first process's checkpoint. A second contact after each example fails.
+No public relay or signing service is used. SDK replay selects the process target,
+so these checks also run against the archived SDK.
+
 ## SDK replay
 
 Commit CLI changes first. The [runner](../dev/check-sdk) archives CLI HEAD and a

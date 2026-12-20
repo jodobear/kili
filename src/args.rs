@@ -1,64 +1,7 @@
 use applecider::{Filter, relay::RelayIdentity};
 
-pub const HELP: &str = "applecider-cli req --author HEX --kind 1 --limit N --timeout-ms MS URL [URL ...]
-applecider-cli req --live --author HEX --kind 1 --limit N --timeout-ms MS URL [URL ...]
-
-Finite verified kind-1 notes from explicit loopback WebSocket peers.
-All four options required exactly once. No implicit relays or redirects.
-HEX: 64 lowercase hex digits. N: 1..=1000. MS: 1..=60000.
-URLs: ws://127.0.0.1:PORT/ or ws://[::1]:PORT/, PORT 1..=65535.
-1..=8 distinct URLs. No credentials, paths, queries, fragments, DNS or TLS.
-JSONL stdout: event records then one relay record per source.
-Newest first, ascending ID ties, dedup IDs, limit after filtering.
-Exit 0: clean EOSE, including empty. 2: usage. 1: partial/failure.
-EOSE describes relay termination, never coverage.
-Unlike nak: required bounded filters, loopback only, verified signed events,
-structured source outcomes, no signing.
---live: bounded JSONL snapshot windows and independent relay updates.
-EOSE stays live. Initial EOSE deadline uses --timeout-ms.
-Unix --checkpoint-in FILE / --checkpoint-out FILE: private bounded store cache.
-Explicit current filters/relay grant still required. Output path must be fresh.
-Stop with stdin stop newline or EOF. Final event records include sources.
-Snapshots may coalesce revisions; coverage always unknown.
-Output writes bounded to 500 ms. Exit 0 requires clean sources on stop.
-
-publish --timeout-ms MS URL [URL ...]: one pre-signed event on stdin through EOF.
-Input and outbound EVENT each <=65536 bytes. Original seven fields only.
-ID/signature verified before contact. Same timeout and URL bounds.
-JSONL per destination: type, relay, id, outcome, message.
-Outcomes: accepted, rejected, unsent, unknown. Unknown never permits retry.
-Exit 0 iff all accepted; 1 otherwise; 2 invalid usage/input before contact.
-
-schedule create --job PATH --due UNIX_SECONDS --expires UNIX_SECONDS URL [URL ...]
-schedule show --job PATH
-schedule cancel --job PATH
-schedule run --job PATH --allow-id ID --timeout-ms MS URL [URL ...]
-Linux private existing parent required. Stored intent grants no execution permission.
-Create verifies one pre-signed object through EOF. Same publication input/wire/URL bounds.
-Show prints exact event and policy; cancel durable/idempotent. No path replacement.
-Run: fresh exact ID/complete ordered destination grant, due <= now < expires, one durable attempt.
-Attempted jobs never resend or cancel. No signing, daemon or retry. See docs/schedule.md.
-Sign-later adds --mode sign-later to create/run. Create accepts exact five-field draft.
-Run also requires --allow-pubkey HEX --correlation HEX --signer-stdio --signer-timeout-ms MS.
-Host owns fresh exclusive private stdin/stdout pipes. CLI launches no signer.
-One sign-request JSONL precedes terminal result; response must end with LF and EOF.
-Consumed jobs never prompt or publish again, including after signer failure.
-
-verify [--jsonl]: offline signed event verification, no relay access.
-One object through EOF, or one object per LF-delimited line. <=65536 input bytes.
-JSONL indexes start at 1; invalid records exit 1, usage 2, all valid 0.
-SDK verifies original fields; no signing or field normalization.
-APIs: req=WebSocketClient::refresh; --live=WebSocketClient::follow.
-publish=pooled publish_with_timeout; verify=VerifiedEvent::try_from.
-Nak-style scripts need these flags/JSONL; no drop-in compatibility claim.
-Examples: applecider-cli verify < event.json
-          applecider-cli verify --jsonl < events.jsonl
-
-Example:
-  applecider-cli req --author 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798 --kind 1 --limit 20 --timeout-ms 1000 ws://127.0.0.1:7777/
-";
-
 pub enum Command {
+    Help(&'static str),
     Schedule(Vec<String>),
     Request(Box<Args>),
     Verify { jsonl: bool },
@@ -77,14 +20,11 @@ pub struct Args {
 
 impl Args {
     pub fn parse(args: Vec<String>) -> Result<Option<Command>, &'static str> {
-        if args == ["--help"]
-            || args == ["-h"]
-            || args == ["req", "--help"]
-            || args == ["publish", "--help"]
-            || args == ["verify", "--help"]
-            || args == ["schedule", "--help"]
-        {
+        if args == ["--help"] || args == ["-h"] {
             return Ok(None);
+        }
+        if let Some(text) = crate::help::command(&args) {
+            return Ok(Some(Command::Help(text)));
         }
         if args.first().map(String::as_str) == Some("verify") {
             return match args.as_slice() {

@@ -5,6 +5,7 @@ Network commands use explicit loopback peers only. `verify` works offline.
 
 ```sh
 cargo build --locked --offline
+target/debug/applecider-cli --help
 target/debug/applecider-cli req --help
 target/debug/applecider-cli req \
   --author 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798 \
@@ -13,6 +14,9 @@ target/debug/applecider-cli req \
 
 Offline builds need cached dependencies. Initial cache setup: `cargo fetch --locked`.
 Example needs an independently started loopback Nostr relay.
+Main help lists commands. Each command's `--help` gives its inputs, limits,
+examples, results and exit status. Help exits without reading stdin or contacting
+a relay. Examples use caller-supplied signed files and explicit owned loopback peers.
 
 [Command contract](docs/req.md) covers bounds, JSONL, exits, evidence and omissions.
 [Live req contract](docs/live-req.md) covers `req --live`, snapshots and stdin stop.

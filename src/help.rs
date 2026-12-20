@@ -1,0 +1,191 @@
+pub const MAIN: &str = r#"applecider-cli <command> [options]
+
+Commands:
+  req       Read verified kind-1 notes from explicit loopback relays.
+  verify    Verify signed events offline from stdin.
+  publish   Send one pre-signed event to explicit loopback destinations.
+  schedule  Store, inspect, cancel or run a Linux publication job.
+
+Help:
+  applecider-cli req --help
+  applecider-cli verify --help
+  applecider-cli publish --help
+  applecider-cli schedule --help
+
+Network commands require 1 to 8 explicit loopback ws:// URLs. No default relays,
+redirects, keys or signing. JSONL results go to stdout, diagnostics to stderr.
+Check exit status as well as results. Unknown publication outcomes never permit
+automatic retry. Stored jobs and checkpoints grant no execution permission.
+
+Example, with a caller-supplied signed event file:
+  applecider-cli verify < signed-event.json
+
+Use --help or -h for this index. Command help lists limits and exit status.
+"#;
+
+const REQ: &str = r#"Usage:
+  applecider-cli req [--live] --author HEX --kind 1 --limit N --timeout-ms MS URL [URL ...]
+  Add --checkpoint-in FILE and/or --checkpoint-out FILE only with Unix --live.
+
+Inputs and limits:
+  All four filter/timeout options required exactly once.
+  HEX: 64 lowercase hex digits. N: 1..=1000. MS: 1..=60000.
+  1 to 8 distinct ws://127.0.0.1:PORT/ or ws://[::1]:PORT/ URLs, PORT 1..=65535.
+  No DNS, TLS, credentials, paths, queries, fragments, redirects or implicit relays.
+
+Results:
+  Finite: verified event records, then one relay record per source, on stdout.
+  Newest first, ascending ID ties, dedup IDs, limit after filtering.
+  EOSE describes relay termination, never coverage. Coverage stays unknown.
+  --live: bounded snapshot windows and independent relay updates. EOSE stays live.
+  Initial EOSE deadline uses --timeout-ms. Stop with stdin stop newline, EOF or Ctrl-C.
+  Snapshots may coalesce revisions. Final event records include source sightings.
+  Output writes have a 500 ms budget. Diagnostics go to stderr.
+
+Checkpoints:
+  Trusted private paths, existing private parent, fresh output and staging paths.
+  At most 16 MiB encoded and 8192 retained events. Unix only.
+  Input is a bounded store cache, never a relay grant or fresh-run outcome.
+  Supply current filters and URLs on every restart. Restored rows still filter.
+  Graceful stop retires readers/workers before save. Save failure exits 1.
+  Inspect destination/staging after failure or crash before choosing a fresh path.
+  A crash may leave a published checkpoint. See docs/live-req.md for boundaries.
+
+Examples:
+  Set AUTHOR to a 64-digit lowercase author key and RELAY to an owned loopback URL.
+  First command is finite. For live commands, keep stdin open, then type stop.
+  Run in a trusted private directory. First live command creates cache-a;
+  second restores it and saves to fresh cache-b. Neither command grants permission.
+  applecider-cli req --author "$AUTHOR" --kind 1 --limit 20 --timeout-ms 1000 "$RELAY"
+  applecider-cli req --live --checkpoint-out cache-a --author "$AUTHOR" --kind 1 --limit 20 --timeout-ms 1000 "$RELAY"
+  applecider-cli req --live --checkpoint-in cache-a --checkpoint-out cache-b --author "$AUTHOR" --kind 1 --limit 20 --timeout-ms 1000 "$RELAY"
+
+Exit status:
+  0: clean EOSE for finite, clean sources and successful save on live stop.
+  1: partial/failure, checkpoint refusal/save error, interruption or output failure.
+  2: invalid usage before contact. Stale cache never authorizes a connection.
+  Unlike nak: required bounded filters, loopback only, verified signed events,
+  structured source outcomes, no signing. No drop-in compatibility claim.
+"#;
+
+const VERIFY: &str = r#"Usage:
+  applecider-cli verify [--jsonl]
+
+Inputs and limits:
+  Offline. No relay access, keys or signing. Read signed events from stdin.
+  Default: one JSON object through EOF, including pretty JSON.
+  --jsonl: one object per LF-delimited line. Last line may omit LF.
+  Each object/record <=65536 bytes including whitespace, excluding JSONL LF.
+  No overall JSONL stream limit or input deadline. Empty input fails.
+  Exact original seven fields only. Reject duplicate, unknown and missing fields.
+  Verify original ID/signature. No field normalization.
+
+Results:
+  JSONL verification records on stdout, indexes starting at 1. Valid records
+  include verified ID. Invalid records report errors, never echo input.
+  --jsonl continues after invalid records. Check final exit status.
+  Output writes have a 500 ms budget. Diagnostics go to stderr.
+
+Examples:
+  Supply signed-event.json and LF-delimited signed-events.jsonl yourself.
+  applecider-cli verify < signed-event.json
+  applecider-cli verify --jsonl < signed-events.jsonl
+
+Exit status:
+  0: every record valid and output completed.
+  1: invalid/empty input, interruption or I/O failure. 2: invalid usage.
+  See docs/verify.md for record and error fields.
+"#;
+
+const PUBLISH: &str = r#"Usage:
+  applecider-cli publish --timeout-ms MS URL [URL ...]
+
+Inputs and limits:
+  One pre-signed event on stdin through EOF. No keys or signing.
+  Input and encoded outbound EVENT each <=65536 bytes. Original seven fields only.
+  Verify ID/signature before contact. Invalid input exits 2 without contact.
+  MS: 1..=60000. 1 to 8 distinct canonical loopback WebSocket destinations:
+  ws://127.0.0.1:PORT/ or ws://[::1]:PORT/, PORT 1..=65535.
+  No DNS, TLS, credentials, paths, queries, fragments, redirects or implicit relays.
+
+Results:
+  One JSONL record per destination in argument order: type, relay, id, outcome,
+  message. Outcomes: accepted, rejected, unsent, unknown.
+  Accepted means matching positive ACK, never global delivery or persistence.
+  Lost ACK, disconnect or interruption after possible send can mean unknown.
+  Unknown never permits automatic retry. Caller must inspect and decide policy.
+  Diagnostics go to stderr. Output failure may follow a send; inspect before retry.
+
+Examples:
+  Set RELAY to an owned loopback destination. Supply a pre-signed event file.
+  applecider-cli publish --timeout-ms 1000 "$RELAY" < signed-event.json
+
+Exit status:
+  0: all destinations accepted and output/cleanup succeeded.
+  1: other outcomes or operational failure. 2: invalid usage/input before contact.
+  See docs/publish.md for uncertainty and byte/framing rules.
+"#;
+
+const SCHEDULE: &str = r#"Usage:
+  applecider-cli schedule create --job PATH --due UNIX_SECONDS --expires UNIX_SECONDS URL [URL ...]
+  applecider-cli schedule show --job PATH
+  applecider-cli schedule cancel --job PATH
+  applecider-cli schedule run --job PATH --allow-id ID --timeout-ms MS URL [URL ...]
+
+Inputs and limits:
+  Linux only. Existing trusted private parent, absent child job path for create.
+  No replacement, daemon, automatic execution, retries or resumed suffix.
+  Default create reads one verified pre-signed object through EOF. Input and
+  encoded outbound EVENT each <=65536 bytes, original seven fields only.
+  Unix seconds are explicit decimal u64, expires > due. Run requires due <= now < expires.
+  MS: 1..=60000. 1 to 8 distinct canonical ws://127.0.0.1:PORT/ or
+  ws://[::1]:PORT/ URLs, PORT 1..=65535. No DNS, TLS, credentials or non-root paths.
+  No queries, fragments or redirects. No implicit destinations.
+
+Authorization and recovery:
+  Stored intent grants no execution permission. Host must independently authorize
+  exact ID and complete ordered destination list for every run after restart.
+  Never infer permission from show, job state or a previously successful grant.
+  Run makes one durable attempt. Attempted/consumed jobs never resend or cancel,
+  even after unsent, unknown, crash, signer failure or later regrant.
+  Show inspects exact event/policy. Cancel is idempotent before attempt.
+  Storage/output failure may follow commit or send. Inspect before further action.
+
+Sign-later:
+  Add --mode sign-later to create and run. Create accepts an exact five-field draft.
+  Run also requires --allow-pubkey HEX --correlation HEX --signer-stdio
+  --signer-timeout-ms MS. Host supplies fresh exclusive private stdin/stdout pipes,
+  independent current authorization and a verified signed response. CLI launches
+  no signer and handles no keys. One sign-request JSONL precedes terminal result;
+  response must end with LF and EOF. Use docs/schedule-host.md and docs/schedule.md.
+
+Examples:
+  Run in a trusted private directory with existing mode-0700 jobs parent.
+  Supply signed-event.json and RELAY. First three commands store, inspect, cancel
+  an intentionally expired example. For run, host must separately prepare jobs/ready
+  with a current window and authorize APPROVED_ID and the complete ordered RELAY list.
+  applecider-cli schedule create --job jobs/note --due 1 --expires 2 "$RELAY" < signed-event.json
+  applecider-cli schedule show --job jobs/note
+  applecider-cli schedule cancel --job jobs/note
+  applecider-cli schedule run --job jobs/ready --allow-id "$APPROVED_ID" --timeout-ms 1000 "$RELAY"
+
+Exit status:
+  JSONL results go to stdout, diagnostics to stderr. Check error and state fields.
+  0: operation/output complete, run also requires all destinations accepted.
+  1: operational refusal/failure, not-due, expired, cancelled or already-attempted.
+  2: invalid arguments/policy/event, too large or permission-denied.
+  Unknown never permits retry. See docs/schedule.md for storage/recovery boundaries.
+"#;
+
+pub fn command(args: &[String]) -> Option<&'static str> {
+    match args {
+        [name, flag] if flag == "--help" => match name.as_str() {
+            "req" => Some(REQ),
+            "verify" => Some(VERIFY),
+            "publish" => Some(PUBLISH),
+            "schedule" => Some(SCHEDULE),
+            _ => None,
+        },
+        _ => None,
+    }
+}
