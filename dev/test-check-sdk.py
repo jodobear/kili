@@ -12,7 +12,7 @@ import unittest
 ROOT = Path(__file__).resolve().parent.parent
 PIN = "f128a7309c110a41964d2fb37a8d98ad0851e971"
 APP = "d489ae15d24b2105c2a550e0883d29b09cf47f07"
-SUITES = ['process', 'live_process', 'publish_process', 'verify_process',
+SUITES = ['process', 'live_process', 'checkpoint_process', 'publish_process', 'verify_process',
           'schedule_process', 'schedule_storage', 'schedule_run_process',
           'schedule_run_controls', 'unit', 'deferred_process']
 

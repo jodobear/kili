@@ -16,6 +16,8 @@ Unlike nak: required bounded filters, loopback only, verified signed events,
 structured source outcomes, no signing.
 --live: bounded JSONL snapshot windows and independent relay updates.
 EOSE stays live. Initial EOSE deadline uses --timeout-ms.
+Unix --checkpoint-in FILE / --checkpoint-out FILE: private bounded store cache.
+Explicit current filters/relay grant still required. Output path must be fresh.
 Stop with stdin stop newline or EOF. Final event records include sources.
 Snapshots may coalesce revisions; coverage always unknown.
 Output writes bounded to 500 ms. Exit 0 requires clean sources on stop.
@@ -69,6 +71,8 @@ pub struct Args {
     pub limit: usize,
     pub timeout: u64,
     pub urls: Vec<String>,
+    pub checkpoint_in: Option<std::path::PathBuf>,
+    pub checkpoint_out: Option<std::path::PathBuf>,
 }
 
 impl Args {
@@ -97,6 +101,7 @@ impl Args {
             return Err("expected req, publish, verify or schedule; use --help");
         }
         let (mut author, mut kind, mut limit, mut timeout) = (None, None, None, None);
+        let (mut checkpoint_in, mut checkpoint_out) = (None, None);
         let mut urls = Vec::new();
         let mut live = false;
         let mut it = args.into_iter().skip(1);
@@ -109,6 +114,8 @@ impl Args {
                 continue;
             }
             let slot = match arg.as_str() {
+                "--checkpoint-in" => Some(&mut checkpoint_in),
+                "--checkpoint-out" => Some(&mut checkpoint_out),
                 "--author" => Some(&mut author),
                 "--kind" => Some(&mut kind),
                 "--limit" => Some(&mut limit),
@@ -137,6 +144,14 @@ impl Args {
                 }
             }
         }
+        if checkpoint_in.is_some() || checkpoint_out.is_some() {
+            if !cfg!(unix) || publish || !live {
+                return Err("checkpoints require Unix req --live");
+            }
+            if checkpoint_in.as_deref() == Some("") || checkpoint_out.as_deref() == Some("") {
+                return Err("checkpoint path required");
+            }
+        }
         let timeout = number(&timeout.ok_or("--timeout-ms required")?, 60000)?;
         if urls.is_empty() {
             return Err("explicit relay URL required");
@@ -149,6 +164,8 @@ impl Args {
                 limit: 1,
                 timeout,
                 urls,
+                checkpoint_in: None,
+                checkpoint_out: None,
             }))));
         }
         let author = author.ok_or("--author required")?;
@@ -175,6 +192,8 @@ impl Args {
             limit,
             timeout,
             urls,
+            checkpoint_in: checkpoint_in.map(Into::into),
+            checkpoint_out: checkpoint_out.map(Into::into),
         }))))
     }
 }

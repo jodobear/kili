@@ -94,3 +94,48 @@ initial deadline can finish before timer runs; timers remain scheduling dependen
 Output waits and network work remain asynchronous. Each source still owns its
 own deadline and stop control; no source waits for sibling completion to retire.
 Finite reads retain their previous executor path. Finite/live reads share current SDK pin above.
+
+## Unix restart checkpoints
+
+Opt in with `--checkpoint-in FILE`, `--checkpoint-out FILE`, or both. These flags
+require Unix `req --live`. Finite requests and publication refuse them. Existing
+explicit author, kind 1, limit, timeout and loopback relay arguments remain
+required. A cache file supplies no destinations, signing permission or execution
+grant. Restore never reconnects to retained source sightings by itself.
+
+Input must be a trusted immutable regular file with no group/other permissions,
+under an existing private immediate parent. Keep all ancestors under trusted
+caller control. Symlink files/direct parents and parent traversal are refused;
+no hostile same-UID writer or ancestor replacement defense is claimed. Input
+is limited to 16 MiB and 8192 retained events. SDK restore re-verifies events and
+preserves exact sightings and admission metadata. CLI keeps its 8192-event
+capacity. Current filters and limit apply to restored rows as well as new data.
+
+Output needs a fresh filename under an existing private parent; neither it nor
+its `.tmp` staging name may exist before contact. SDK saves without replacement,
+with a mode-at-most-0600 staged file, file sync and directory sync. No directories
+are created. Save runs after live monitors, store driver and network owner retire,
+including orderly interruption/output failure when cleanup itself succeeds.
+A crash or failed owner teardown can leave a complete published output or staging
+file, including SIGKILL after publication. Inspect both destination and staging;
+there is no absence guarantee. A save or published-but-
+finalization failure exits 1 with an explicit inspection warning, never a successful
+`stopped` result. Inspect the destination before choosing a fresh generation;
+never assume an error means no file was published. There is no power-loss claim.
+
+Snapshots can include stale retained events. The first snapshot uses the restored
+revision as its baseline; historical revisions alone do not imply fresh-run
+coalescing. Later skipped revisions still set `coalesced`. Final event `sources` are historical
+exact-ID sightings, not proof of a receipt in this invocation. Relay outcome
+rows describe fresh demand only. Restored entries also contribute conservatively
+to `retention_uncertain` when fresh accepted counts may exhaust capacity. Coverage
+remains unknown; restoration neither refreshes timestamps nor resurrects grants.
+
+```sh
+applecider-cli req --live --author AUTHOR_HEX --kind 1 --limit 20 \
+  --timeout-ms 1000 --checkpoint-in /private/cache/previous \
+  --checkpoint-out /private/cache/next ws://127.0.0.1:7777/
+```
+
+Both filenames and directory trust are caller decisions. The SDK checkpoint
+encoding is private; use its writer rather than editing the image.
