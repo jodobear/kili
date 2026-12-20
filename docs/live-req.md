@@ -3,7 +3,7 @@
 `req --live` adds live reads. Finite req contract stays unchanged.
 Same required author, kind 1, limit, timeout and canonical loopback peers.
 Duplicate `--live` fails usage before contact. No retries or broader filters.
-Current SDK pin: `aca511d312714c9df82c38e878cc10bba12fef77`.
+Current SDK pin: `14ffd5a2914819bee6f6ebe7f2ca06b2b2379b2c`.
 
 ## Public process contract
 
