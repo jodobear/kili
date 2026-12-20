@@ -499,10 +499,51 @@ async fn sigint_live_retirement() {
 
 #[tokio::test]
 async fn accepted_duplicate_budget_reports_uncertainty() {
+    if let Some(progress) = duplicate_budget_trial(false).await {
+        panic!("duplicate-budget progress timeout: {progress:?}");
+    }
+}
+
+#[tokio::test]
+async fn duplicate_budget_reports_withheld_batch_progress() {
+    let progress = duplicate_budget_trial(true)
+        .await
+        .expect("peer must report its withheld second batch");
+    assert_eq!(progress.reason, "withheld");
+    assert_eq!(progress.accepted, 32);
+    assert_eq!(progress.target, 64);
+    assert_eq!(progress.sent_events, 32);
+    assert!(matches!(progress.last_row, "relay" | "snapshot"));
+    assert!(progress.pid > 0);
+    assert!(progress.endpoint.starts_with("ws://127.0.0.1:"));
+    assert!(progress.peer_aborted && progress.child_reaped);
+}
+
+#[derive(Debug)]
+struct DuplicateProgress {
+    reason: &'static str,
+    pid: u32,
+    endpoint: String,
+    accepted: u64,
+    target: u64,
+    sent_events: usize,
+    last_row: &'static str,
+    peer_aborted: bool,
+    child_reaped: bool,
+}
+
+async fn duplicate_budget_trial(withhold: bool) -> Option<DuplicateProgress> {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let sent_events = Arc::new(AtomicUsize::new(0));
+    let peer_sent = sent_events.clone();
     let event = note("bounded duplicate", 10);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}/", listener.local_addr().unwrap());
     let (tx, mut rx) = tokio::sync::mpsc::channel::<()>(1);
+    let (withheld, mut withheld_ready) = tokio::sync::oneshot::channel();
     let p = tokio::spawn(async move {
         let (tcp, _) = listener.accept().await.unwrap();
         let mut ws = accept_async(tcp).await.unwrap();
@@ -514,9 +555,16 @@ async fn accepted_duplicate_budget_reports_uncertainty() {
         let wire = json!(["EVENT", r[1], event]).to_string();
         for batch in 0..257 {
             rx.recv().await.unwrap();
+            if withhold && batch == 1 {
+                // Real peer fault: keep the socket open but send no second batch.
+                withheld.send(()).unwrap();
+                std::future::pending::<()>().await;
+                unreachable!("withheld peer stays open until retirement");
+            }
             let n = if batch == 256 { 1 } else { 32 };
             for _ in 0..n {
                 ws.send(Message::text(wire.clone())).await.unwrap();
+                peer_sent.fetch_add(1, Ordering::Relaxed);
             }
         }
         timeout(Duration::from_secs(3), async {
@@ -529,29 +577,71 @@ async fn accepted_duplicate_budget_reports_uncertainty() {
         .await
         .unwrap();
     });
-    let mut child = command(&[url]).spawn().unwrap();
+    let mut child = command(std::slice::from_ref(&url)).spawn().unwrap();
+    let pid = child.id().unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    timeout(Duration::from_secs(20), async {
-        let mut target = 32;
-        tx.send(()).await.unwrap();
-        loop {
-            let r: Value =
-                serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
-            if r["type"] == "snapshot" {
-                assert!(r["events"].as_array().unwrap().len() <= 1);
-            }
-            if r["accepted"].as_u64().unwrap_or(0) >= target {
-                if target == 8193 {
-                    assert_eq!(r["retention_uncertain"], true);
-                    break;
+    let mut target = 32;
+    let mut accepted = 0;
+    let mut last_row = "none";
+    let reason = {
+        let observed = timeout(Duration::from_secs(20), async {
+            tx.send(()).await.unwrap();
+            loop {
+                let r: Value =
+                    serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                last_row = match r["type"].as_str() {
+                    Some("snapshot") => "snapshot",
+                    Some("relay") => "relay",
+                    Some("event") => "event",
+                    Some("stopped") => "stopped",
+                    _ => "other",
+                };
+                if let Some(count) = r["accepted"].as_u64() {
+                    accepted = count;
                 }
-                target = (target + 32).min(8193);
-                tx.send(()).await.unwrap();
+                if r["type"] == "snapshot" {
+                    assert!(r["events"].as_array().unwrap().len() <= 1);
+                }
+                if r["accepted"].as_u64().unwrap_or(0) >= target {
+                    if target == 8193 {
+                        assert_eq!(r["retention_uncertain"], true);
+                        break;
+                    }
+                    target = (target + 32).min(8193);
+                    tx.send(()).await.unwrap();
+                }
+            }
+        });
+        tokio::pin!(observed);
+        tokio::select! {
+            result = &mut observed => if result.is_err() { "deadline" } else { "complete" },
+            signal = &mut withheld_ready, if withhold => {
+                signal.expect("peer must reach withheld second batch");
+                "withheld"
             }
         }
-    })
-    .await
-    .unwrap();
+    };
+    if reason != "complete" {
+        // These samples identify progress, not which component caused a stall.
+        let sent_events = sent_events.load(Ordering::Relaxed);
+        p.abort();
+        let peer_aborted = p.await.is_err_and(|error| error.is_cancelled());
+        let child_reaped = matches!(
+            timeout(Duration::from_secs(3), child.kill()).await,
+            Ok(Ok(()))
+        );
+        return Some(DuplicateProgress {
+            reason,
+            pid,
+            endpoint: url,
+            accepted,
+            target,
+            sent_events,
+            last_row,
+            peer_aborted,
+            child_reaped,
+        });
+    }
     child
         .stdin
         .as_mut()
@@ -571,6 +661,7 @@ async fn accepted_duplicate_budget_reports_uncertainty() {
     assert_eq!(last["clean"], false);
     assert_eq!(child.wait().await.unwrap().code(), Some(1));
     p.await.unwrap();
+    None
 }
 
 #[tokio::test]
