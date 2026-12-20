@@ -170,6 +170,25 @@ async fn checkpoint_restart_filters_sightings_failures_and_no_grant_resurrection
     let author = event()["pubkey"].as_str().unwrap().to_owned();
     let (code, _, err) = run(&old, &["--checkpoint-out", path], true, &author, None).await;
     assert_eq!(code, 0, "{err}");
+    let first_image = fs::read(path).unwrap();
+    // Create a trusted image with an inherited revision above one. This exposes
+    // incorrect first-snapshot coalescing even when the fresh relay is empty.
+    let inherited_peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let inherited_url = format!("ws://{}/", inherited_peer.local_addr().unwrap());
+    let mut inherited =
+        applecider::store::EventStore::load_checkpoint(Path::new(path), 16 * 1024 * 1024).unwrap();
+    let raw: applecider::Event = serde_json::from_value(event()).unwrap();
+    inherited.insert(
+        applecider::VerifiedEvent::try_from(raw).unwrap(),
+        Some(applecider::relay::RelayIdentity::try_new(&inherited_url).unwrap()),
+        0,
+    );
+    assert_eq!(inherited.revision(), 2);
+    let enriched = scratch.0.join("enriched");
+    inherited
+        .save_checkpoint(&enriched, 16 * 1024 * 1024)
+        .unwrap();
+    let path = enriched.to_str().unwrap();
     let original = fs::read(path).unwrap();
     assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o077, 0);
     let fresh = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -177,15 +196,21 @@ async fn checkpoint_restart_filters_sightings_failures_and_no_grant_resurrection
     let restarted = run(&fresh, &restore_flags, false, &author, None);
     let (code, rows, err) = tokio::select! {
         _ = old.accept() => panic!("cached sighting resurrected old relay demand"),
+        _ = inherited_peer.accept() => panic!("inherited sighting granted demand"),
         result = restarted => result,
     };
     assert_eq!(code, 0, "{err}");
     let cached = rows.iter().find(|r| r["type"] == "event").unwrap();
     assert_eq!(cached["event"], event());
-    assert_eq!(
-        cached["sources"],
-        json!([format!("ws://{}/", old.local_addr().unwrap())])
-    );
+    let mut seen = vec![
+        format!("ws://{}/", old.local_addr().unwrap()),
+        inherited_url,
+    ];
+    seen.sort();
+    assert_eq!(cached["sources"], json!(seen));
+    let first = rows.iter().find(|r| r["type"] == "snapshot").unwrap();
+    assert_eq!(first["revision"], 2);
+    assert_eq!(first["coalesced"], false);
     assert!(
         rows.iter()
             .filter(|r| r["type"] == "relay")
@@ -246,6 +271,11 @@ async fn checkpoint_restart_filters_sightings_failures_and_no_grant_resurrection
     );
     assert!(!rows.iter().any(|r| r["type"] == "stopped"));
     assert_eq!(fs::read(&raced).unwrap(), b"reserved by caller");
+    for suffix in ["/", "/."] {
+        let directory_only = format!("{}{}", scratch.0.join("directory-only").display(), suffix);
+        refused(&fresh, &["--checkpoint-out", &directory_only], 1).await;
+        assert!(!scratch.0.join("directory-only").exists());
+    }
     let pending = scratch.0.join("pending");
     fs::write(pending.with_extension("tmp"), b"abandoned staging").unwrap();
     refused(&fresh, &["--checkpoint-out", pending.to_str().unwrap()], 1).await;
@@ -271,6 +301,12 @@ async fn checkpoint_restart_filters_sightings_failures_and_no_grant_resurrection
     }
     assert!(
         timeout(Duration::from_millis(30), old.accept())
+            .await
+            .is_err()
+    );
+    assert_eq!(fs::read(scratch.0.join("first")).unwrap(), first_image);
+    assert!(
+        timeout(Duration::from_millis(30), inherited_peer.accept())
             .await
             .is_err()
     );

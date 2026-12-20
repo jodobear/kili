@@ -500,5 +500,5 @@ restart/contact-count acceptance. CI runs this check after the native build.
 processes against owned loopback peers. It checks save/restart, current filters,
 historical sightings versus fresh counts, no demand to a cached relay, malformed/
 missing/oversize/nonprivate/symlink input, existing output/staging paths, late save
-collision and mandatory fresh arguments. Existing finite, live, host and G4 gates
-remain required. Checkpoint save errors must stay distinct from successful stop.
+collision and mandatory fresh arguments. Committed SDK replay includes this target with independent nonempty/failure
+controls. Existing finite, live, host and G4 gates remain required. Checkpoint save errors must stay distinct from successful stop.

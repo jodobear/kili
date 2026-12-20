@@ -116,11 +116,14 @@ async fn stop() -> Result<&'static str, Error> {
     Ok("stop")
 }
 fn uncertain(sources: &[Source], cached: usize) -> bool {
-    sources
+    let accepted = sources
         .iter()
         .filter_map(|s| s.report.as_ref())
-        .fold(cached, |n, r| n.saturating_add(r.accepted))
-        > STORE_CAPACITY
+        .fold(0usize, |n, r| n.saturating_add(r.accepted));
+    retention_uncertain(cached, accepted)
+}
+fn retention_uncertain(cached: usize, accepted: usize) -> bool {
+    cached.saturating_add(accepted) > STORE_CAPACITY
 }
 fn snapshot(page: &applecider::store::Timeline, previous: Option<u64>) -> Value {
     let events: Vec<_> = page.events.iter().map(|e| e.as_event()).collect();
@@ -190,6 +193,7 @@ pub async fn run(args: args::Args) -> Result<bool, Error> {
         .map(|u| pool.relay(u))
         .collect::<Result<Vec<_>, _>>()?;
     let cached = store.len();
+    let initial_revision = store.revision();
     let (client, driver) = WebSocketClient::open(store, Capacity::new(8)?, || 0);
     let network = tokio::spawn(network);
     let owner = spawn_read(driver);
@@ -241,7 +245,7 @@ pub async fn run(args: args::Args) -> Result<bool, Error> {
             }
             let page = client.timeline(&args.filter, size).await?;
             if revision != Some(page.revision) {
-                write(snapshot(&page, revision)).await?;
+                write(snapshot(&page, revision.or(Some(initial_revision)))).await?;
                 revision = Some(page.revision);
             }
             let uncertain = uncertain(&sources, cached);
@@ -291,7 +295,7 @@ pub async fn run(args: args::Args) -> Result<bool, Error> {
     let reason = result?;
     let uncertain = uncertain(&sources, cached);
     let page = store.timeline(&args.filter, size);
-    write(snapshot(&page, revision)).await?;
+    write(snapshot(&page, revision.or(Some(initial_revision)))).await?;
     for row in &page.events {
         let event = row.as_event();
         let seen: Vec<_> = store

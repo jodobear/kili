@@ -116,12 +116,16 @@ its `.tmp` staging name may exist before contact. SDK saves without replacement,
 with a mode-at-most-0600 staged file, file sync and directory sync. No directories
 are created. Save runs after live monitors, store driver and network owner retire,
 including orderly interruption/output failure when cleanup itself succeeds.
-A crash or failed owner teardown guarantees no checkpoint. A save or published-but-
+A crash or failed owner teardown can leave a complete published output or staging
+file, including SIGKILL after publication. Inspect both destination and staging;
+there is no absence guarantee. A save or published-but-
 finalization failure exits 1 with an explicit inspection warning, never a successful
 `stopped` result. Inspect the destination before choosing a fresh generation;
 never assume an error means no file was published. There is no power-loss claim.
 
-Snapshots can include stale retained events. Final event `sources` are historical
+Snapshots can include stale retained events. The first snapshot uses the restored
+revision as its baseline; historical revisions alone do not imply fresh-run
+coalescing. Later skipped revisions still set `coalesced`. Final event `sources` are historical
 exact-ID sightings, not proof of a receipt in this invocation. Relay outcome
 rows describe fresh demand only. Restored entries also contribute conservatively
 to `retention_uncertain` when fresh accepted counts may exhaust capacity. Coverage

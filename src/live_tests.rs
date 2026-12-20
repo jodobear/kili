@@ -225,3 +225,38 @@ async fn retirement_duplicate() {
 async fn retirement_timeout_boundary() {
     retirement_case("timeout").await;
 }
+
+#[test]
+fn restored_retention_budget_at_and_over_capacity() {
+    assert!(!retention_uncertain(STORE_CAPACITY, 0));
+    assert!(retention_uncertain(STORE_CAPACITY, 1));
+    assert!(!retention_uncertain(STORE_CAPACITY - 1, 1));
+    assert!(retention_uncertain(STORE_CAPACITY - 1, 2));
+    assert!(!retention_uncertain(0, STORE_CAPACITY));
+    assert!(retention_uncertain(0, STORE_CAPACITY + 1));
+    assert!(retention_uncertain(1, usize::MAX));
+}
+#[test]
+fn restored_first_snapshot_uses_restored_revision_baseline() {
+    use applecider::Filter;
+    let mut store = EventStore::new();
+    let raw: applecider::Event = serde_json::from_value(serde_json::from_str::<Value>(include_str!("../dev/publish.pinned.json")).unwrap()["fixtures"][0].clone()).unwrap();
+    let event = applecider::VerifiedEvent::try_from(raw).unwrap();
+    for port in [17777, 17778, 17779] {
+        store.insert(
+            event.clone(),
+            Some(
+                applecider::relay::RelayIdentity::try_new(format!("ws://127.0.0.1:{port}/"))
+                    .unwrap(),
+            ),
+            0,
+        );
+    }
+    let baseline = store.revision();
+    assert!(baseline > 1);
+    let page = store.timeline(&Filter::default(), Capacity::new(1).unwrap());
+    assert_eq!(snapshot(&page, Some(baseline))["coalesced"], false);
+    assert_eq!(snapshot(&page, None)["coalesced"], true);
+    assert_eq!(snapshot(&page, Some(baseline - 1))["coalesced"], false);
+    assert_eq!(snapshot(&page, Some(baseline - 2))["coalesced"], true);
+}

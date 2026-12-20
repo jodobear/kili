@@ -3,7 +3,7 @@ use crate::{Error, STORE_CAPACITY, args::Args};
 use applecider::{store::EventStore, streams::Capacity};
 use std::{
     fs, io,
-    os::unix::fs::PermissionsExt,
+    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
     path::{Component, Path, PathBuf},
 };
 
@@ -39,6 +39,10 @@ fn absent(path: &Path) -> Result<(), Error> {
 
 pub(crate) fn prepare(args: &Args) -> Result<EventStore, Error> {
     if let Some(path) = &args.checkpoint_out {
+        let raw = path.as_os_str().as_bytes();
+        if raw.ends_with(b"/") || raw.ends_with(b"/.") || raw == b"." {
+            return Err("checkpoint output needs a file spelling".into());
+        }
         private_parent(path)?;
         absent(path)?;
         let mut name = path
