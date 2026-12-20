@@ -43,9 +43,10 @@ jobs:
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           printf 'Testing %s on %s\n' "$GITHUB_SHA" "$RUNNER_NAME"
           export PYTHONDONTWRITEBYTECODE=1
+          mkdir -p "$HOME/.cache/tmp"
           python3 -B dev/test-check-relay.py
           python3 -B dev/test-check-publish.py
           python3 -B dev/test-check-sdk.py
           python3 -O -B dev/test-check-sdk.py
-          python3 -B dev/test-release.py
+          python3 -B dev/test-release.py ReleaseTests PublishTests PreparationTests
           git diff --exit-code
