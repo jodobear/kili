@@ -10,7 +10,10 @@ cargo test --locked --offline --all-targets
 cargo build --locked --offline
 ```
 
-CI runs locked native checks. Set `CARGO_BUILD_JOBS=2` to cap compiler jobs.
+Run locked native checks locally and record revisions and results in the PR
+for independent review. Pushes and PRs do not start hosted checks.
+Maintainers can run [Checks](../.github/workflows/checks.yml) manually.
+Set `CARGO_BUILD_JOBS=2` to cap compiler jobs.
 Keep each checkout's `CARGO_TARGET_DIR` separate.
 
 `tests/process.rs` starts real CLI processes and independent owned loopback
@@ -382,7 +385,7 @@ CI keeps the default native checks and concurrency. It runs the
 [runner controls](#sdk-replay) in both Python modes and `dev/check-g4-suite`
 separately to avoid repeating native tests. SDK replay runs G4 inside each
 archived CLI/SDK pair. Each run isolates sources, fixtures, output, build and
-image directories. Parent owns paired replay and remote CI.
+image directories. The integrator owns paired replay and records local CI results.
 
 Frozen `acceptance/g4.rs`, SHA256
 `f6a64eb75d9a670bd954c7f19e9ab60eedb47d6843703159a7dc4f64ef11d93f`,
