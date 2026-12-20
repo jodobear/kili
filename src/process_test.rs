@@ -6,6 +6,7 @@ use std::{
     cell::Cell,
     future::Future,
     io,
+    net::{SocketAddr, TcpStream},
     process::{Output, Stdio},
     time::Duration,
 };
@@ -55,10 +56,20 @@ fn close_peer(peer: TcpListener) {
     let addr = peer.local_addr().unwrap();
     assert_no_pending_contact(&peer, "queued late contact");
     drop(peer);
-    assert!(
-        std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err(),
-        "listener survived teardown at {addr}"
-    );
+    assert_refused(addr);
+}
+
+fn assert_refused(addr: SocketAddr) {
+    let probe = TcpStream::connect_timeout(&addr, Duration::from_secs(1));
+    check_probe(addr, probe);
+}
+
+fn check_probe(addr: SocketAddr, probe: io::Result<TcpStream>) {
+    match probe {
+        Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {}
+        Err(error) => panic!("inconclusive retirement probe at {addr}: {error}"),
+        Ok(stream) => panic!("listener survived teardown or port reused at {addr}: {stream:?}"),
+    }
 }
 
 type Startup = RwLockReadGuard<'static, ()>;

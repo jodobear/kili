@@ -460,11 +460,14 @@ Binary and integration starts hold shared FD leases through child output/exit.
 Release startup before another lease request. Race children must both reach
 barriers before either runs. Retirement watches for late contact while waiting
 for exclusive lease, checks kernel backlog, closes listeners and requires
-refusal. Signer tests inspect dispatch result/injected stage before host EOF;
-resume real time before bounded drain. Lock refusal leaves injected writer in
+`ConnectionRefused`. A timeout or resource error leaves closure unknown. A successful
+connection can also mean another listener reused the port.
+
+Signer tests inspect dispatch result/injected stage before host EOF and resume
+real time before bounded drain. Lock refusal leaves injected writer in
 `Execution`, unlike claim failure with the same `storage-failed` result.
 
-Shared FD helpers live in `src/process_test.rs`. Their nine regressions run
+Shared FD helpers live in `src/process_test.rs`. Their regressions run
 once through the binary's `src/process_test_tests.rs`; `deferred_process` uses
 the same helpers without repeating those tests. Both targets retain caller
 wiring probes for actual startup and listener retirement. Integration controls

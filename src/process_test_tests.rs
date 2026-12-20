@@ -12,10 +12,17 @@ async fn retained_listener_control_still_detects_open_endpoint() {
             "retained FD positive control"
         );
         drop(retained);
-        assert!(std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err());
+        assert_refused(addr);
     }))
     .await;
     assert!(observed, "retirement owner probe not reached");
+}
+
+#[test]
+#[should_panic(expected = "inconclusive retirement probe")]
+fn retirement_rejects_inconclusive_probe() {
+    let addr = SocketAddr::from(([127, 0, 0, 1], 12345));
+    check_probe(addr, Err(io::ErrorKind::TimedOut.into()));
 }
 
 #[tokio::test]
@@ -175,5 +182,5 @@ async fn quiet_peer_retires_after_startup() {
     assert!(work.as_mut().now_or_never().is_none());
     drop(startup);
     timeout(Duration::from_secs(3), work).await.unwrap();
-    assert!(std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err());
+    assert_refused(addr);
 }
