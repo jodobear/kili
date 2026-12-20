@@ -31,3 +31,5 @@ expected public key, fresh correlation and private host pipes. The host must
 independently authorize intent and destinations before supplying a signed response.
 Copying stored values into argv grants no permission. The CLI never signs or
 launches a signer. No daemon, retries or resumed destination suffix.
+
+Release policy, candidate workflow and publication setup: [Releases](docs/RELEASING.md).
