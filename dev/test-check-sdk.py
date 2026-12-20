@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
-PIN = "14ffd5a2914819bee6f6ebe7f2ca06b2b2379b2c"
+PIN = "689a23e22bfd87169c2205d9ea8a6159b9493c8e"
 APP = "d489ae15d24b2105c2a550e0883d29b09cf47f07"
 SUITES = ['process', 'live_process', 'checkpoint_process', 'publish_process', 'verify_process',
           'schedule_process', 'schedule_storage', 'schedule_run_process',
