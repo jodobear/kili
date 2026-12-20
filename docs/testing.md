@@ -170,6 +170,16 @@ Silent source must time out and stop must retire live source before drain.
 Final live source remains independently clean with duplicate count greater than
 one, exact retained note and source sighting.
 
+The duplicate-budget case retains its 20-second deadline and 8193-event boundary.
+On timeout it reports the last accepted count, next target, peer send
+progress, child PID, loopback endpoint and last row class before retiring its
+owned peer and child. Counts are sampled progress evidence, not an attribution
+of the stalled component. No retry or deadline extension follows a failure.
+The compact withheld-batch control signals after the second permit, observes 32
+accepted events and no second batch, then checks structured progress and the same
+child/peer cleanup path without waiting for the wall-time deadline.
+The original complete-delivery case remains the positive control.
+
 
 ## Pre-signed publication
 
