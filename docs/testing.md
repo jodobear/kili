@@ -435,7 +435,11 @@ nonzero result alone grants no equivalence waiver or completion verdict.
 Controlled-time tests drive the real pipe/parser at one fixed Instant, including
 deadline-minus-one, deadline and after. A finish hook crosses the deadline within
 one successful work poll. Assert unchanged clock while bounded readiness polls
-remain pending; kernel data/EOF alone does not imply cached Tokio readiness.
+remain pending. Kernel data and EOF alone do not imply cached Tokio readiness.
+For fixed-time reply tests, acquire the exclusive descriptor lease before
+creating pipes and starting timers. Close the reply writer before releasing
+the lease. A child forked while the writer is open can delay EOF until exec.
+Never launch a child or wait for another lease while holding this one.
 Require timeout at/after deadline and success before it. Recovery stays
 consumed/failed with null event, empty attempts and refused repeat.
 

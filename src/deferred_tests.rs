@@ -30,6 +30,46 @@ fn pipes() -> (Pipes, pipe::Receiver, pipe::Sender) {
         pipe::Sender::from_owned_fd(response_write.into()).unwrap(),
     )
 }
+
+// A concurrent fork can inherit a reply writer and postpone EOF beyond the
+// fixed-time polls. Acquire before starting any timers. Fields drop in order,
+// so the writer closes before another child can start.
+struct ControlledReply {
+    writer: pipe::Sender,
+    _lease: tokio::sync::RwLockWriteGuard<'static, ()>,
+}
+
+async fn controlled_pipes() -> (Pipes, pipe::Receiver, ControlledReply) {
+    let lease = crate::process_test::exclusive().await;
+    let (pipes, request, writer) = pipes();
+    let reply = ControlledReply {
+        writer,
+        _lease: lease,
+    };
+    (pipes, request, reply)
+}
+
+#[tokio::test]
+async fn controlled_reply_excludes_start_until_close() {
+    let ((mut pipes, _request, reply), observed) =
+        crate::process_test::probe_retirement(controlled_pipes()).await;
+    assert!(observed, "reply writer bypassed descriptor lease");
+    let mut cmd = tokio::process::Command::new(std::env::current_exe().unwrap());
+    cmd.arg("--list")
+        .stdout(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let mut launch = Box::pin(cmd.guarded_spawn());
+    assert!(launch.as_mut().now_or_never().is_none());
+    drop(reply);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        let (mut child, _startup) = launch.await.unwrap();
+        assert_eq!(pipes.response.read(&mut [0]).await.unwrap(), 0);
+        assert!(child.wait().await.unwrap().success());
+    })
+    .await
+    .unwrap();
+}
+
 fn quiet_stop() -> crate::publish::Stop {
     futures::future::pending().boxed().shared()
 }
@@ -44,7 +84,7 @@ async fn adapter_real_deadline_frames_eof_and_ready_tie() {
         "missing-lf-eof",
         "empty-eof",
     ] {
-        let (mut pipes, mut request, mut reply) = pipes();
+        let (mut pipes, mut request, mut reply) = controlled_pipes().await;
         pipes.request.writable().await.unwrap();
         let mut bytes = response();
         if case.starts_with("missing-lf") {
@@ -67,7 +107,7 @@ async fn adapter_real_deadline_frames_eof_and_ready_tie() {
             .await
             .unwrap();
         assert_eq!(&request_bytes, b"request\n");
-        reply.write_all(&bytes).await.unwrap();
+        reply.writer.write_all(&bytes).await.unwrap();
         let eof = matches!(case, "before" | "tie" | "missing-lf-eof" | "empty-eof");
         let reply = if eof {
             drop(reply);
@@ -1492,7 +1532,7 @@ fn cross_finish(deadline: Instant, extra_ms: u64) {
 }
 #[tokio::test(start_paused = true)]
 async fn adapter_finish_same_poll_before_deadline_succeeds() {
-    let (mut pipes, mut request, mut reply) = pipes();
+    let (mut pipes, mut request, mut reply) = controlled_pipes().await;
     pipes.request.writable().await.unwrap();
     pipes.finish = Some(Box::new(|deadline| cross_finish(deadline, 0)));
     let grant = grant();
@@ -1503,7 +1543,7 @@ async fn adapter_finish_same_poll_before_deadline_succeeds() {
     assert!(future.as_mut().now_or_never().is_none());
     let mut buf = [0; 8];
     pipe_io(request.read_exact(&mut buf)).await.unwrap();
-    reply.write_all(&response()).await.unwrap();
+    reply.writer.write_all(&response()).await.unwrap();
     drop(reply);
     tokio::time::advance(Duration::from_millis(499)).await;
     assert_eq!(
@@ -1515,8 +1555,8 @@ async fn adapter_finish_same_poll_before_deadline_succeeds() {
 async fn owner_finish_same_poll_deadline_crossing_never_authorizes() {
     for extra_ms in [1, 2] {
         let trial = Trial::new().await;
+        let (mut pipes, mut request, mut reply) = controlled_pipes().await;
         lifecycle_guard(&trial.peer, async {
-            let (mut pipes, mut request, mut reply) = pipes();
             pipes.request.writable().await.unwrap();
             let reached = Rc::new(Cell::new(false));
             let seen = reached.clone();
@@ -1539,7 +1579,7 @@ async fn owner_finish_same_poll_deadline_crossing_never_authorizes() {
                 serde_json::from_str::<Value>(&line).unwrap()["type"],
                 "sign-request"
             );
-            reply.write_all(&response()).await.unwrap();
+            reply.writer.write_all(&response()).await.unwrap();
             drop(reply);
             tokio::time::advance(Duration::from_millis(499)).await;
             // OS readiness may still be pending after advance yields. Drive
@@ -1603,7 +1643,7 @@ async fn owner_finish_same_poll_deadline_crossing_never_authorizes() {
 #[tokio::test(start_paused = true)]
 async fn adapter_ready_reply_stop_and_deadline_precedence() {
     for (elapsed, expected) in [(499, "interrupted"), (500, "signer-timeout")] {
-        let (mut pipes, mut request, mut reply) = pipes();
+        let (mut pipes, mut request, mut reply) = controlled_pipes().await;
         pipes.request.writable().await.unwrap();
         let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let read = flag.clone();
@@ -1623,7 +1663,7 @@ async fn adapter_ready_reply_stop_and_deadline_precedence() {
         assert!(future.as_mut().now_or_never().is_none());
         let mut buf = [0; 8];
         pipe_io(request.read_exact(&mut buf)).await.unwrap();
-        reply.write_all(&response()).await.unwrap();
+        reply.writer.write_all(&response()).await.unwrap();
         drop(reply);
         tokio::time::advance(Duration::from_millis(elapsed)).await;
         flag.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1637,8 +1677,8 @@ async fn adapter_ready_reply_stop_and_deadline_precedence() {
 #[tokio::test(start_paused = true)]
 async fn owner_stop_during_ready_reply_poll_refuses_signed_save() {
     let trial = Trial::new().await;
+    let (mut pipes, mut request, mut reply) = controlled_pipes().await;
     lifecycle_guard(&trial.peer, async {
-        let (mut pipes, mut request, mut reply) = pipes();
         pipes.request.writable().await.unwrap();
         let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let read = flag.clone();
@@ -1671,7 +1711,7 @@ async fn owner_stop_during_ready_reply_poll_refuses_signed_save() {
             serde_json::from_str::<Value>(&line).unwrap()["type"],
             "sign-request"
         );
-        reply.write_all(&response()).await.unwrap();
+        reply.writer.write_all(&response()).await.unwrap();
         drop(reply);
         tokio::time::advance(Duration::from_millis(499)).await;
         assert_eq!(

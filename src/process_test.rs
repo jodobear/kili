@@ -19,7 +19,7 @@ use tokio::{
 
 static DESCRIPTORS: RwLock<()> = RwLock::const_new(());
 
-async fn exclusive() -> tokio::sync::RwLockWriteGuard<'static, ()> {
+pub(crate) async fn exclusive() -> tokio::sync::RwLockWriteGuard<'static, ()> {
     let lease = DESCRIPTORS.write().await;
     observe(Phase::Retire);
     lease
