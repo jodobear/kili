@@ -493,3 +493,12 @@ production timeout flag or cross-platform claim.
 After building the trusted CLI, run `CLI_UNDER_TEST="$PWD/target/debug/applecider-cli" python3 -B dev/test-schedule-host.py`.
 The [host guide](schedule-host.md) describes independent policy, reload cutoffs and
 restart/contact-count acceptance. CI runs this check after the native build.
+
+## Live checkpoint restart acceptance
+
+`cargo test --locked --offline --test checkpoint_process` runs actual Unix CLI
+processes against owned loopback peers. It checks save/restart, current filters,
+historical sightings versus fresh counts, no demand to a cached relay, malformed/
+missing/oversize/nonprivate/symlink input, existing output/staging paths, late save
+collision and mandatory fresh arguments. Existing finite, live, host and G4 gates
+remain required. Checkpoint save errors must stay distinct from successful stop.

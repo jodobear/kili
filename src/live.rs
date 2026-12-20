@@ -1,9 +1,10 @@
 use crate::{Error, STORE_CAPACITY, args, record};
+#[cfg(any(not(unix), test))]
+use applecider::store::EventStore;
 use applecider::{
     client::{FetchEnd, FetchError, RelayFetch},
     relay::{Nip01Codec, PoolConfig, WebSocketPool, WebSocketRelayFactory},
     sdk::{Live, WebSocketClient},
-    store::EventStore,
     streams::Capacity,
     transport::{ConnectionConfig, ManagedSocket, WebSocketConfig},
 };
@@ -114,11 +115,11 @@ async fn stop() -> Result<&'static str, Error> {
     }
     Ok("stop")
 }
-fn uncertain(sources: &[Source]) -> bool {
+fn uncertain(sources: &[Source], cached: usize) -> bool {
     sources
         .iter()
         .filter_map(|s| s.report.as_ref())
-        .fold(0usize, |n, r| n.saturating_add(r.accepted))
+        .fold(cached, |n, r| n.saturating_add(r.accepted))
         > STORE_CAPACITY
 }
 fn snapshot(page: &applecider::store::Timeline, previous: Option<u64>) -> Value {
@@ -166,6 +167,10 @@ async fn monitor(
     }
 }
 pub async fn run(args: args::Args) -> Result<bool, Error> {
+    #[cfg(unix)]
+    let store = crate::checkpoint::prepare(&args)?;
+    #[cfg(not(unix))]
+    let store = EventStore::new().with_event_capacity(Capacity::new(STORE_CAPACITY)?);
     let connection = ConnectionConfig {
         websocket: WebSocketConfig {
             max_message_size: 65536,
@@ -184,7 +189,7 @@ pub async fn run(args: args::Args) -> Result<bool, Error> {
         .iter()
         .map(|u| pool.relay(u))
         .collect::<Result<Vec<_>, _>>()?;
-    let store = EventStore::new().with_event_capacity(Capacity::new(STORE_CAPACITY)?);
+    let cached = store.len();
     let (client, driver) = WebSocketClient::open(store, Capacity::new(8)?, || 0);
     let network = tokio::spawn(network);
     let owner = spawn_read(driver);
@@ -239,7 +244,7 @@ pub async fn run(args: args::Args) -> Result<bool, Error> {
                 write(snapshot(&page, revision)).await?;
                 revision = Some(page.revision);
             }
-            let uncertain = uncertain(&sources);
+            let uncertain = uncertain(&sources, cached);
             for (source, url) in sources.iter_mut().zip(&args.urls) {
                 let evidence = source.evidence(url, false, uncertain);
                 if source.last.as_ref() != Some(&evidence) {
@@ -275,8 +280,16 @@ pub async fn run(args: args::Args) -> Result<bool, Error> {
     if let Some(error) = monitor_error {
         return Err(error.into());
     }
+    #[cfg(unix)]
+    if let Some(path) = &args.checkpoint_out {
+        store
+            .save_checkpoint(path, crate::checkpoint::MAX_BYTES)
+            .map_err(|error| {
+                format!("checkpoint save failed; inspect destination before retry: {error}")
+            })?;
+    }
     let reason = result?;
-    let uncertain = uncertain(&sources);
+    let uncertain = uncertain(&sources, cached);
     let page = store.timeline(&args.filter, size);
     write(snapshot(&page, revision)).await?;
     for row in &page.events {

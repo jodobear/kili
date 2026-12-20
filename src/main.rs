@@ -1,4 +1,6 @@
 mod args;
+#[cfg(unix)]
+mod checkpoint;
 mod event;
 mod live;
 mod publish;
