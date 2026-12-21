@@ -1,7 +1,7 @@
 //! Offline public pointer wire validation. Relay hints grant no network authority.
 use crate::Error;
 use bech32::{Bech32, Hrp, primitives::decode::CheckedHrpstring};
-use nostr::{EventId, PublicKey, RelayUrl};
+use nostr::prelude::{EventId, PublicKey, RelayUrl};
 use serde_json::{Value, json};
 
 fn key(raw: &str) -> Result<Vec<u8>, Error> {
@@ -83,7 +83,7 @@ fn validate(prefix: &str, bytes: &[u8]) -> Result<Value, Error> {
     Ok(Value::Object(value))
 }
 fn inspect(code: &str) -> Result<Value, Error> {
-    if code.len() > 1024 || code.bytes().any(|b| b.is_ascii_uppercase()) {
+    if code.len() > 1023 || code.bytes().any(|b| b.is_ascii_uppercase()) {
         return Err("noncanonical or oversized public pointer".into());
     }
     let checked = CheckedHrpstring::new::<Bech32>(code)?;
@@ -106,7 +106,7 @@ pub(super) fn execute(args: &[String]) -> Result<Value, Error> {
     let [prefix, identity, options @ ..] = args else {
         return Err("expected public pointer and identity".into());
     };
-    if identity.len() > 1024 || options.len() > 20 {
+    if identity.len() > 1023 || options.len() > 20 {
         return Err("public pointer arguments exceed bounds".into());
     }
     let mut fields = match prefix.as_str() {
@@ -136,8 +136,8 @@ pub(super) fn execute(args: &[String]) -> Result<Value, Error> {
     }
     validate(prefix, &bytes)?;
     let code = bech32::encode::<Bech32>(Hrp::parse(prefix)?, &bytes)?;
-    if code.len() > 1024 {
-        return Err("public pointer exceeds 1024 bytes".into());
+    if code.len() > 1023 {
+        return Err("public pointer exceeds 1023 bytes".into());
     }
     Ok(json!({"type":"identifier", "format":prefix, "value":code}))
 }
@@ -160,6 +160,43 @@ mod tests {
         for row in vectors["bad"].as_array().unwrap() {
             assert!(inspect(row.as_str().unwrap()).is_err(), "{row}");
         }
+    }
+    #[test]
+    fn full_pointer_size_and_secret_refusals() {
+        let key = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+        let hint = |n| {
+            format!(
+                "wss://example.test/{}",
+                "a".repeat(n - "wss://example.test/".len())
+            )
+        };
+        let (a, b, c) = (hint(200), hint(200), hint(190));
+        let mut flags = args(&["nprofile", key, "--relay", &a, "--relay", &b, "--relay", &c]);
+        let result = execute(&flags).unwrap();
+        let code = result["value"].as_str().unwrap();
+        assert_eq!(code.len(), 1023);
+        assert_eq!(inspect(code).unwrap()["value"]["relays"], json!([a, b, c]));
+        flags.last_mut().unwrap().push('a');
+        assert!(execute(&flags).is_err()); // nprofile's next reachable length is 1025.
+        let mut flags = args(&[
+            "naddr",
+            "",
+            "--author",
+            key,
+            "--kind",
+            "30023",
+            "--relay",
+            &hint(200),
+            "--relay",
+            &hint(200),
+            "--relay",
+            &hint(184),
+        ]);
+        assert!(execute(&flags).is_err()); // 632 TLV bytes encode to 1024 characters.
+        flags.last_mut().unwrap().push('a');
+        assert!(execute(&flags).is_err()); // 633 TLV bytes encode to 1025 characters.
+        let secret = bech32::encode::<Bech32>(Hrp::parse("nsec").unwrap(), &[1; 32]).unwrap();
+        assert!(inspect(&secret).is_err());
     }
     #[test]
     fn pointer_boundaries_and_parser_refusals() {

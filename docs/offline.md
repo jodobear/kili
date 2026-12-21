@@ -54,7 +54,7 @@ Inspection preserves valid TLV order differences without requiring encoder order
 Unknown fields, duplicate identity fields, malformed lengths, invalid UTF-8,
 keys, padding or checksums are refused. Secret forms are never accepted.
 
-Pointers have a 1024-byte encoded limit and at most 8 relay hints. Each TLV field,
+Pointers have a 1023-byte encoded limit and at most 8 relay hints. Each TLV field,
 including the address identifier, has a 255-byte UTF-8 wire limit. Hints must parse
 as relay URLs. They remain untrusted data; these commands never open a connection
 or grant permission to contact a relay. Existing npub/note/hex behavior and its

@@ -1,0 +1,58 @@
+[
+  {
+    "code": "nevent1qvzqqqqqqypzq7d7vel0nh9m4326qc54e6rskpczn07dktww9rv4nu5ptvt0s9ucqyvhwue69uhnzv3h9cczuvpwxyargveexuej7er9deusqgplh27tku09pf4udma0r92qprzml77tc52dr992y4yx4fpa3dru0q5jc9vh",
+    "sorted": "nevent1qqsrlw4uhdc72zntcmh67x25qzx9hlauh3g56x225f2gd2jrmz68c7qpr9mhxw309ucnydewxqhrqt338g6rxwfhxvhkgetw0ypzq7d7vel0nh9m4326qc54e6rskpczn07dktww9rv4nu5ptvt0s9ucqvzqqqqqqy7xelgg",
+    "decoded": {
+      "type": "nevent",
+      "data": {
+        "id": "3fbabcbb71e50a6bc6efaf1954008c5bffbcbc514d194aa25486aa43d8b47c78",
+        "relays": [
+          "ws://127.0.0.1:43973/deny"
+        ],
+        "author": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "kind": 1
+      }
+    }
+  },
+  {
+    "code": "nprofile1qyvhwue69uhnzv3h9cczuvpwxyargveexuej7er9deusqgrehen8a7wuhwk9tgrzjh8gwzc8q2dlekedec5djk0js9d3d7qhnqex8az9",
+    "sorted": "nprofile1qqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqpr9mhxw309ucnydewxqhrqt338g6rxwfhxvhkgetw0ykel7xj",
+    "decoded": {
+      "type": "nprofile",
+      "data": {
+        "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "relays": [
+          "ws://127.0.0.1:43973/deny"
+        ]
+      }
+    }
+  },
+  {
+    "code": "naddr1qvzqqqr4gupzq7d7vel0nh9m4326qc54e6rskpczn07dktww9rv4nu5ptvt0s9ucqyvhwue69uhnzv3h9cczuvpwxyargveexuej7er9deusqzrsv9e8gwhyh2xqnay8rz",
+    "sorted": "naddr1qqy8qctjwsawfw5vqyvhwue69uhnzv3h9cczuvpwxyargveexuej7er9deusygrehen8a7wuhwk9tgrzjh8gwzc8q2dlekedec5djk0js9d3d7qhnqpsgqqqw4rssq4d9s",
+    "decoded": {
+      "type": "naddr",
+      "data": {
+        "identifier": "part:二",
+        "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "kind": 30023,
+        "relays": [
+          "ws://127.0.0.1:43973/deny"
+        ]
+      }
+    }
+  },
+  {
+    "code": "naddr1qvzqqqr4gupzq7d7vel0nh9m4326qc54e6rskpczn07dktww9rv4nu5ptvt0s9ucqqqqts3z7r",
+    "sorted": "naddr1qqqqygrehen8a7wuhwk9tgrzjh8gwzc8q2dlekedec5djk0js9d3d7qhnqpsgqqqw4rs6u3r0y",
+    "decoded": {
+      "type": "naddr",
+      "data": {
+        "identifier": "",
+        "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "kind": 30023,
+        "relays": []
+      }
+    }
+  }
+]
