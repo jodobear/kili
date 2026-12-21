@@ -143,7 +143,7 @@ async def main():
             while True:
                 try:
                     current = Path('/proc/' + pid + '/stat').read_text().rsplit(')', 1)[1].split()
-                except FileNotFoundError:
+                except (FileNotFoundError, ProcessLookupError):
                     break
                 if current[19] != old_start or current[0] == 'Z':
                     break
@@ -182,7 +182,7 @@ async def main():
         while True:
             try:
                 current=Path('/proc/'+pid+'/stat').read_text().rsplit(')',1)[1].split()
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
                 break
             if current[19] != start or current[0]=='Z':
                 break
