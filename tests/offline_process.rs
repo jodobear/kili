@@ -144,3 +144,73 @@ async fn metadata_request_preserves_kind_on_wire_and_local_filter() {
         .unwrap()
         .unwrap();
 }
+
+#[test]
+fn identifier_canonical_encoding_and_existing_case_policy() {
+    for (value, hex) in [
+        (
+            "note1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqn2l0z3",
+            "0000000000000000000000000000000000000000000000000000000000000000",
+        ),
+        (
+            "npub10xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqpkge6d",
+            AUTHOR,
+        ),
+    ] {
+        let out = run(&["id", "hex", value], b"");
+        assert!(out.status.success());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.stdout).unwrap()["value"],
+            hex
+        );
+        for changed in [
+            value.to_uppercase(),
+            format!("{}{}", &value[..5].to_uppercase(), &value[5..]),
+        ] {
+            let out = run(&["id", "hex", &changed], b"");
+            assert_eq!(out.status.code(), Some(2));
+            assert!(out.stdout.is_empty());
+        }
+    }
+    for value in [
+        "note1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqpwut6lr",
+        "note1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqxk0r8n",
+        "npub10xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vq52c4l0",
+        "npub10xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vpuquv8l",
+    ] {
+        let out = run(&["id", "hex", value], b"");
+        assert_eq!(out.status.code(), Some(2));
+        assert!(out.stdout.is_empty());
+    }
+}
+
+#[test]
+fn draft_utf8_error_never_discloses_input_and_byte_limit_is_exact() {
+    let args = [
+        "draft",
+        "--pubkey",
+        AUTHOR,
+        "--created-at",
+        "60",
+        "--kind",
+        "1",
+    ];
+    let out = run(&args, &vec![b'a'; 65536]);
+    assert!(out.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .len(),
+        65536
+    );
+    let mut private = vec![b'a'; 65535];
+    private.push(255);
+    let out = run(&args, &private);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    assert_eq!(out.stderr, b"kili: \"draft content must be UTF-8\"\n");
+    let out = run(&args, &vec![b'a'; 65537]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+}

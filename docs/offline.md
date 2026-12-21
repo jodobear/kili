@@ -5,6 +5,8 @@
 record. Its exact schema is `{"type":"identifier","format":"hex","value":"..."}`
 for decoding. Encoding uses `"format":"npub"` or `"format":"note"`, with the
 encoded string in `value`. Read `value`, never guess among object fields.
+Decoding requires canonical lowercase npub/note text, including padding and
+Bech32 checksum. Hex encoding inputs retain existing hex-case acceptance.
 Inputs are at most 128 bytes. Secret identifiers and other NIP-19 forms
 are refused. These commands perform no network operations.
 

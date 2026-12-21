@@ -15,8 +15,20 @@ pub fn identifier(format: &str, value: &str) -> Result<Value, Error> {
     let result = match format {
         "npub" => PublicKey::from_hex(value)?.to_bech32()?,
         "note" => EventId::from_hex(value)?.to_bech32()?,
-        "hex" if value.starts_with("npub1") => PublicKey::from_bech32(value)?.to_hex(),
-        "hex" if value.starts_with("note1") => EventId::from_bech32(value)?.to_hex(),
+        "hex" if value.starts_with("npub1") => {
+            let key = PublicKey::from_bech32(value)?;
+            if key.to_bech32()? != value {
+                return Err("noncanonical public identifier".into());
+            }
+            key.to_hex()
+        }
+        "hex" if value.starts_with("note1") => {
+            let id = EventId::from_bech32(value)?;
+            if id.to_bech32()? != value {
+                return Err("noncanonical public identifier".into());
+            }
+            id.to_hex()
+        }
         _ => return Err("expected npub, note or hex; only public identifiers accepted".into()),
     };
     Ok(json!({"type":"identifier", "format":format, "value":result}))
@@ -71,7 +83,7 @@ pub async fn draft(args: &[String]) -> Result<Value, Error> {
     if bytes.len() > 65536 {
         return Err("draft content exceeds 65536 bytes".into());
     }
-    let content = String::from_utf8(bytes)?;
+    let content = String::from_utf8(bytes).map_err(|_| "draft content must be UTF-8")?;
     Ok(json!({"pubkey":pubkey,"created_at":created_at,"kind":kind,"tags":[],"content":content}))
 }
 
