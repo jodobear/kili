@@ -78,8 +78,10 @@ signed delivery. Observed callback and relay contact counts distinguish denial
 from a silent process failure. No power-loss or public-network claim.
 
 The acceptance runner requires ordinary Python assertion semantics and refuses
-startup under `python3 -O`, before opening peers or workers. Worker cleanup owns
-its process group even when an assertion or timeout fails; peer errors remain
+startup under `python3 -O`, before opening peers or workers. Worker cleanup waits for its owned direct process and does not signal a
+reaped PID or its former group. The trusted Kili host closes signer stdin and
+drains output with an eight-second wait budget, without parent PID signals.
+Cleanup or creation uncertainty requires inspection, never retry. Peer errors remain
 visible during teardown. Positive checks require exact contact/delivery counts
 and destination order. Injected post-dispatch I/O, timeout and terminal failures
 must report inspection-required and cannot cause a restart to resend.

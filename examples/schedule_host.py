@@ -107,19 +107,55 @@ def matches(row, p):
             raise Denied('event differs from authority')
 
 
+async def shield_completion(task):
+    cancelled = None
+    while True:
+        try:
+            result = await asyncio.shield(task)
+            break
+        except asyncio.CancelledError as error:
+            if task.done():
+                task.result()
+            cancelled = error
+    if cancelled is not None:
+        raise cancelled
+    return result
+
+
 async def start(cli, *args):
-    return await asyncio.create_subprocess_exec(str(cli), 'schedule', *args,
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL, limit=LIMIT + 1)
+    creation = asyncio.create_task(asyncio.create_subprocess_exec(
+        str(cli), 'schedule', *args, stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+        limit=LIMIT + 1))
+    try:
+        return await asyncio.shield(creation)
+    except asyncio.CancelledError:
+        async def recover():
+            child = await asyncio.wait_for(asyncio.shield(creation), 2)
+            await retire(child)
+        await shield_completion(asyncio.create_task(recover()))
+        raise
 
 
 async def retire(child):
-    if child.returncode is None:
-        try:
-            child.kill()
-        except ProcessLookupError:
-            pass
-    await child.wait()
+    async def close_and_wait():
+        # Trusted bounded Kili exits on signer stdin EOF. Never signal numeric
+        # identities through asyncio, whose watcher may already have reaped them.
+        child.stdin.close()
+        excessive = False
+        async def drain():
+            nonlocal excessive
+            size = 0
+            while True:
+                data = await child.stdout.read(4096)
+                if not data:
+                    return
+                size += len(data)
+                excessive |= size > LIMIT * 2
+        await asyncio.wait_for(asyncio.gather(drain(), child.wait()), 8)
+        if excessive:
+            raise ValueError('excessive cleanup output')
+    await shield_completion(asyncio.create_task(close_and_wait()))
 
 
 async def line(child, limit=LIMIT):
