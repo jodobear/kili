@@ -91,8 +91,13 @@ visible during teardown. Positive checks require exact contact/delivery counts
 and destination order. Injected post-dispatch I/O, timeout and terminal failures
 must report inspection-required and cannot cause a restart to resend.
 
-The host reloads authority synchronously at supervisor launch authorization,
+The host reloads authority synchronously at run-CLI supervisor launch authorization,
 after process creation completes and before releasing its `G` launch byte.
+This recheck applies to the run CLI, not external signer creation. The host checks
+before callback entry and response release. Revocation during external signer
+creation may still permit signing. A persistent policy change prevents response
+release and delivery, but the sign-later job is already consumed. Inspect it;
+neither restart nor regrant permits a fresh attempt.
 Revocation or expiry during delayed creation leaves a pre-signed job scheduled
 and prevents relay contact. This is a launch cutoff, not continuous revocation.
 

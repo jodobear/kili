@@ -45,6 +45,89 @@ adapter = load('adapter', ROOT / 'examples/external_signer.py')
 CLI = os.environ.get('CLI_UNDER_TEST')
 
 
+async def delayed_signer_revocation(root, peers):
+    """Delay signer supervisor creation after callback entry, before its G byte."""
+    event = fixture(21800)
+    draft = {k: event[k] for k in ('pubkey', 'created_at', 'kind', 'tags', 'content')}
+    peers.EVENT = event
+    peer = peers.Peer([])
+    job, policy, marker = root / 'revoked-job', root / 'revoked.policy', root / 'signer-invoked'
+    authority = dict(version=1, allow=True, mode='sign-later', id=event['id'],
+        pubkey=event['pubkey'], draft=draft, due=0, expires=2**64-1,
+        relays=[peer.url], not_before=0, not_after=2**64-1)
+    created = subprocess.run([CLI, 'schedule', 'create', '--mode', 'sign-later',
+        '--job', str(job), '--due', '0', '--expires', str(2**64-1), peer.url],
+        input=compact(draft), capture_output=True, timeout=5)
+    if created.returncode:
+        peer.close()
+        raise AssertionError(created.stderr)
+    policy.write_bytes(compact(authority))
+    policy.chmod(0o600)
+    signer = adapter.ExternalSigner([sys.executable, str(Path(__file__).resolve()),
+        '--fixture-worker', '21800', str(marker)], env=dict(os.environ))
+    entered, release = asyncio.Event(), asyncio.Event()
+    original = asyncio.create_subprocess_exec
+    owned, signed = [], []
+    async def delayed(*args, **kwargs):
+        child = await original(*args, **kwargs)
+        if '--fixture-worker' in args:
+            owned.append(child)
+            entered.set()
+            await release.wait()
+        return child
+    async def callback(request):
+        result = await signer(request)
+        signed.append(result)
+        return result
+    pending = None
+    try:
+        with patch.object(asyncio, 'create_subprocess_exec', delayed):
+            pending = asyncio.create_task(host.execute(CLI, job, policy, callback))
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+                if marker.exists():
+                    raise AssertionError('signer ran before supervisor launch authorization')
+                authority['allow'] = False
+                policy.write_bytes(compact(authority))
+                release.set()
+                try:
+                    await asyncio.wait_for(pending, 10)
+                except host.InspectionRequired as error:
+                    if not isinstance(error.__cause__, host.Denied):
+                        raise AssertionError('expected policy refusal after signing') from error
+                else:
+                    raise AssertionError('revoked signed response released')
+            finally:
+                release.set()
+                if pending is not None and not pending.done():
+                    pending.cancel()
+                    await asyncio.gather(pending, return_exceptions=True)
+        if signed != [event] or not marker.exists():
+            raise AssertionError('delayed signer was not invoked with exact fixture')
+        # The supervisor retires its own group after reporting the signer exit.
+        if len(owned) != 1 or owned[0].returncode is None:
+            raise AssertionError('signer supervisor not reaped successfully')
+        shown = subprocess.run([CLI, 'schedule', 'show', '--job', str(job)],
+            capture_output=True, timeout=5)
+        if shown.returncode or json.loads(shown.stdout)['state'] != 'consumed':
+            raise AssertionError(('revoked response state', shown.returncode, json.loads(shown.stdout).get('state'), json.loads(shown.stdout).get('error')))
+        before = (job / 'state.json').read_bytes()
+        authority['allow'] = True
+        policy.write_bytes(compact(authority))
+        async def forbidden(_):
+            raise AssertionError('regranted consumed job invoked signer')
+        try:
+            await host.execute(CLI, job, policy, forbidden)
+        except host.Denied:
+            pass
+        else:
+            raise AssertionError('regranted consumed job replay accepted')
+        if (job / 'state.json').read_bytes() != before or peer.contacts or peer.events:
+            raise AssertionError('revocation/replay changed state or delivered')
+    finally:
+        peer.close()
+
+
 async def main():
     if not CLI or not __debug__:
         raise SystemExit('trusted CLI_UNDER_TEST and ordinary Python required')
@@ -92,6 +175,7 @@ async def main():
                     raise AssertionError('restart changed durable outcome')
             finally:
                 peer.close()
+        await delayed_signer_revocation(root, peers)
         # Size refusal precedes any external process creation, deterministically.
         huge = dict(request, draft=dict(draft, content='é'*70000))
         with patch.object(adapter._owned.OwnedProcess, 'open', side_effect=AssertionError('oversized request launched')) as opened:
@@ -103,7 +187,7 @@ async def main():
             else:
                 raise AssertionError('oversized request accepted')
             opened.assert_not_called()
-    print('5 Unicode signing controls passed: callback/host21800+22000, prelaunch oversize')
+    print('6 signing controls passed: callback/host21800+22000, delayed signer revocation/replay, prelaunch oversize')
 
 
 if __name__ == '__main__':
