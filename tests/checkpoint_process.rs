@@ -390,15 +390,22 @@ async fn checkpoint_kind0_versions_restart_with_distinct_sightings() {
     )
     .await;
     assert_eq!(code, 0, "{err}");
+    let append_flags = [
+        "--checkpoint-in",
+        first.to_str().unwrap(),
+        "--checkpoint-out",
+        second.to_str().unwrap(),
+    ];
     let (code, _, err) = tokio::select! {
         contact = old_a.accept() => panic!("restored source granted demand: {contact:?}"),
-        result = run_events(&old_b, &["--checkpoint-in", first.to_str().unwrap(), "--checkpoint-out", second.to_str().unwrap()], &versions[1..], author, 0, 2, None) => result,
+        result = run_events(&old_b, &append_flags, &versions[1..], author, 0, 2, None) => result,
     };
     assert_eq!(code, 0, "{err}");
+    let restore_flags = ["--checkpoint-in", second.to_str().unwrap()];
     let (code, rows, err) = tokio::select! {
         contact = old_a.accept() => panic!("old source A contacted: {contact:?}"),
         contact = old_b.accept() => panic!("old source B contacted: {contact:?}"),
-        result = run_events(&fresh, &["--checkpoint-in", second.to_str().unwrap()], &[], author, 0, 2, None) => result,
+        result = run_events(&fresh, &restore_flags, &[], author, 0, 2, None) => result,
     };
     assert_eq!(code, 0, "{err}");
     let expected = json!([versions[1], versions[0]]);
