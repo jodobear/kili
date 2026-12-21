@@ -7,9 +7,12 @@ contain one signed event object. Kili remains the signature verification owner.
 import asyncio
 import json
 import os
-import socket
-import sys
 from pathlib import Path
+
+import importlib.util
+_owned_spec = importlib.util.spec_from_file_location('owned_process', Path(__file__).with_name('owned_process.py'))
+_owned = importlib.util.module_from_spec(_owned_spec)
+_owned_spec.loader.exec_module(_owned)
 
 LIMIT = 131072
 
@@ -56,20 +59,10 @@ class ExternalSigner:
 
     async def __call__(self, request):
         child = None
-        control, worker_control = socket.socketpair()
-        control.setblocking(False)
         tasks = []
-        creation = None
         try:
             async with asyncio.timeout(self.timeout):
-                creation = asyncio.create_task(asyncio.create_subprocess_exec(
-                    sys.executable, str(Path(__file__).with_name('external_signer_worker.py')),
-                    str(worker_control.fileno()), *self.argv,
-                    pass_fds=(worker_control.fileno(),), stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                    env=self.env, start_new_session=True))
-                child = await asyncio.shield(creation)
-                worker_control.close()
+                child = await _owned.OwnedProcess.open(self.argv, env=self.env)
                 async def bounded(stream):
                     raw = bytearray()
                     while True:
@@ -89,52 +82,16 @@ class ExternalSigner:
                 child.stdin.close()
                 stdout, _ = await asyncio.gather(*tasks)
                 event = exact_event(stdout, request)
-                status = bytearray()
-                while not status.endswith(b'\n'):
-                    part = await asyncio.get_running_loop().sock_recv(control, 32 - len(status))
-                    if not part or len(status) + len(part) >= 32:
-                        raise ValueError('missing supervisor status')
-                    status.extend(part)
-                if status != b'0\n':
-                    raise ValueError('external signer failed status ' + repr(status))
+                if await child.wait() != 0:
+                    raise ValueError('external signer failed')
                 return event
         finally:
             async def retire():
-                nonlocal child
-                # Shield acquisition so cancellation cannot lose a newly spawned handle.
-                # EOF asks the live supervisor to retire its own group. No numeric
-                # process/group signal is ever sent by this parent, even after reap.
-                control.close()
-                if child is None and creation is not None:
-                    try:
-                        child = await asyncio.wait_for(asyncio.shield(creation), 2)
-                    except TimeoutError:
-                        creation.cancel()
-                        await asyncio.gather(creation, return_exceptions=True)
-                        raise RuntimeError('signer creation cleanup uncertain')
-                worker_control.close()
                 for task in tasks:
                     if not task.done():
                         task.cancel()
                 if tasks:
                     await asyncio.gather(*tasks, return_exceptions=True)
                 if child is not None:
-                    child.stdin.close()
-                    async def discard(stream):
-                        while await stream.read(4096):
-                            pass
-                    # Drain after overflow as well. wait() alone can hang on paused pipes.
-                    await asyncio.wait_for(asyncio.gather(
-                        discard(child.stdout), discard(child.stderr), child.wait()), 2)
-            cleanup = asyncio.create_task(retire())
-            cancelled = None
-            while True:
-                try:
-                    await asyncio.shield(cleanup)
-                    break
-                except asyncio.CancelledError as error:
-                    if cleanup.done():
-                        cleanup.result()
-                    cancelled = error
-            if cancelled is not None:
-                raise cancelled
+                    await child.retire()
+            await _owned.complete(asyncio.create_task(retire()))

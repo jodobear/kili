@@ -1,4 +1,4 @@
-"""Private supervisor for external_signer. Never invoke as a signer directly."""
+"""Private supervisor for owned CLI/signer processes. Do not invoke directly."""
 import os
 import signal
 import socket
@@ -21,6 +21,9 @@ def main():
         finally:
             os.killpg(os.getpgrp(), signal.SIGKILL)
 
+    # A canceled/delayed creation never receives permission to start the child.
+    if control.recv(1) != b'G':
+        os.killpg(os.getpgrp(), signal.SIGKILL)
     threading.Thread(target=retire_on_close, daemon=False).start()
     try:
         try:

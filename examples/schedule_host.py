@@ -107,55 +107,25 @@ def matches(row, p):
             raise Denied('event differs from authority')
 
 
-async def shield_completion(task):
-    cancelled = None
-    while True:
-        try:
-            result = await asyncio.shield(task)
-            break
-        except asyncio.CancelledError as error:
-            if task.done():
-                task.result()
-            cancelled = error
-    if cancelled is not None:
-        raise cancelled
-    return result
+import importlib.util
+_owned_spec = importlib.util.spec_from_file_location('owned_process', Path(__file__).with_name('owned_process.py'))
+_owned = importlib.util.module_from_spec(_owned_spec)
+_owned_spec.loader.exec_module(_owned)
 
 
 async def start(cli, *args):
-    creation = asyncio.create_task(asyncio.create_subprocess_exec(
-        str(cli), 'schedule', *args, stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-        limit=LIMIT + 1))
-    try:
-        return await asyncio.shield(creation)
-    except asyncio.CancelledError:
-        async def recover():
-            child = await asyncio.wait_for(asyncio.shield(creation), 2)
-            await retire(child)
-        await shield_completion(asyncio.create_task(recover()))
-        raise
+    return await _owned.OwnedProcess.open(
+        [str(cli), 'schedule', *args], limit=LIMIT + 1,
+        stderr=asyncio.subprocess.DEVNULL)
 
 
 async def retire(child):
-    async def close_and_wait():
-        # Trusted bounded Kili exits on signer stdin EOF. Never signal numeric
-        # identities through asyncio, whose watcher may already have reaped them.
-        child.stdin.close()
-        excessive = False
-        async def drain():
-            nonlocal excessive
-            size = 0
-            while True:
-                data = await child.stdout.read(4096)
-                if not data:
-                    return
-                size += len(data)
-                excessive |= size > LIMIT * 2
-        await asyncio.wait_for(asyncio.gather(drain(), child.wait()), 8)
-        if excessive:
-            raise ValueError('excessive cleanup output')
-    await shield_completion(asyncio.create_task(close_and_wait()))
+    # EOF first. If bounded grace expires, the live owner retires the group;
+    # missing exit evidence is uncertainty, never background permission to send.
+    try:
+        await child.retire(grace=2)
+    except Exception as error:
+        raise InspectionRequired('owned child retirement uncertain') from error
 
 
 async def line(child, limit=LIMIT):
@@ -225,6 +195,8 @@ async def execute(cli, job, authority, signer=None):
             if await child.wait() != 0 or extra:
                 raise Denied('show failed')
             matches(row, p)
+            await retire(child)
+            child = None
             args = ['run', '--job', str(job), '--allow-id', p['id'], '--timeout-ms', '3000']
             token = secrets.token_hex(32)
             if p['mode'] == 'sign-later':

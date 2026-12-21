@@ -54,11 +54,15 @@ bytes or continuously revoke an active destination pass. The CLI's existing
 per-destination window, grant, storage and stop checks still apply unchanged.
 The host adds no ongoing per-destination policy service.
 
-The host has a 75-second overall bound, a 5-second signer exchange and a
+The host budgets 75 seconds for an operation, a 5-second signer exchange and a
 3-second operation budget per peer. Output is bounded by the existing 4 MiB
 schedule limit, sign-request/reply by 131072 bytes. On host error or cancellation,
-the example kills and reaps its CLI child. SIGKILL cannot run cleanup; private
-pipe closure and CLI deadlines remain relevant. Inspect durable job evidence
+the example first closes CLI stdin. It allows two seconds of graceful drain,
+then asks the live supervisor to retire its own group and waits for retirement.
+An interrupted operation reports inspection-required. No parent PID signal is
+sent, and an eight-peer sequence is not assumed to finish within this grace.
+Cancellation during OS creation waits to recover its handle; creation itself
+has no hard bound. A late supervisor receives no launch grant after cancellation. Inspect durable job evidence
 after interruption. A restart or regrant never resets a consumed/attempted job.
 No outcome permits retry or resuming an unstarted suffix. See the complete
 [G1-G4 contract](schedule.md) for private storage, loopback and uncertainty limits.
@@ -80,7 +84,8 @@ from a silent process failure. No power-loss or public-network claim.
 The acceptance runner requires ordinary Python assertion semantics and refuses
 startup under `python3 -O`, before opening peers or workers. Worker cleanup waits for its owned direct process and does not signal a
 reaped PID or its former group. The trusted Kili host closes signer stdin and
-drains output with an eight-second wait budget, without parent PID signals.
+drains output with two seconds of grace, then retires the owned group and drains
+with a separate two-second retirement budget, without parent PID signals.
 Cleanup or creation uncertainty requires inspection, never retry. Peer errors remain
 visible during teardown. Positive checks require exact contact/delivery counts
 and destination order. Injected post-dispatch I/O, timeout and terminal failures
