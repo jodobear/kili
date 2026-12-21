@@ -19,7 +19,7 @@ concurrency:
 jobs:
   controls:
     if: >-
-      github.repository == 'jodobear/applecider-cli' &&
+      github.repository == 'jodobear/kili' &&
       github.event.repository.private &&
       github.actor == 'jodobear' &&
       github.triggering_actor == 'jodobear' &&
@@ -38,7 +38,7 @@ jobs:
           TARGET: ${{ inputs.target }}
         run: |
           set -euo pipefail
-          [[ "$RUNNER_NAME" == "${TARGET#fleet-}-applecider-cli" ]]
+          [[ "$RUNNER_NAME" == "${TARGET#fleet-}-kili" ]]
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           printf 'Testing %s on %s\n' "$GITHUB_SHA" "$RUNNER_NAME"
