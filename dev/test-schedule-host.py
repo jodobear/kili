@@ -390,4 +390,7 @@ if __name__ == '__main__':
         raise SystemExit(worker())
     if not CLI:
         raise SystemExit('CLI_UNDER_TEST must name a trusted freshly built CLI')
+    for flags in (['-B'], ['-O', '-B']):
+        subprocess.run([sys.executable, *flags, str(ROOT / 'dev/test-external-signer.py')],
+                       check=True, timeout=15)
     unittest.main()

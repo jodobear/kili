@@ -67,7 +67,7 @@ direct = [line for line in tree[1:] if line.startswith("1applecider ")]
 if direct != [f"1applecider v{version} ({sdk})"]:
     raise SystemExit(f"Unexpected direct SDK: {direct}")
 PY
-for suite in process live_process checkpoint_process publish_process verify_process schedule_process schedule_storage schedule_run_process schedule_run_controls serve_process; do
+for suite in process live_process checkpoint_process publish_process verify_process schedule_process schedule_storage schedule_run_process schedule_run_controls serve_process offline_process; do
   cargo test --locked --offline --test "$suite" | tee "$work/results-$suite"
   grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$work/results-$suite" ||
     { echo "No $suite tests passed" >&2; exit 1; }
