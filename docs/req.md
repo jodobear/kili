@@ -127,5 +127,5 @@ No arbitrary filter JSON, implicit relays, live subscriptions, general Internet
 destinations, publication, signing, scheduled work or development-relay command.
 
 Pinned Applecider revision:
-`689a23e22bfd87169c2205d9ea8a6159b9493c8e`.
+`c7c09dbf45bb1134721561c35304997513d8cddf`.
 No SDK internals or local SDK edits.
