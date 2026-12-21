@@ -7,7 +7,9 @@ contain one signed event object. Kili remains the signature verification owner.
 import asyncio
 import json
 import os
-import signal
+import socket
+import sys
+from pathlib import Path
 
 LIMIT = 131072
 
@@ -54,15 +56,20 @@ class ExternalSigner:
 
     async def __call__(self, request):
         child = None
+        control, worker_control = socket.socketpair()
+        control.setblocking(False)
         tasks = []
         creation = None
         try:
             async with asyncio.timeout(self.timeout):
                 creation = asyncio.create_task(asyncio.create_subprocess_exec(
-                    *self.argv, stdin=asyncio.subprocess.PIPE,
+                    sys.executable, str(Path(__file__).with_name('external_signer_worker.py')),
+                    str(worker_control.fileno()), *self.argv,
+                    pass_fds=(worker_control.fileno(),), stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                     env=self.env, start_new_session=True))
                 child = await asyncio.shield(creation)
+                worker_control.close()
                 async def bounded(stream):
                     raw = bytearray()
                     while True:
@@ -81,11 +88,20 @@ class ExternalSigner:
                 await child.stdin.drain()
                 child.stdin.close()
                 stdout, _ = await asyncio.gather(*tasks)
-                if await child.wait() != 0:
-                    raise ValueError('external signer failed')
+                status = bytearray()
+                while not status.endswith(b'\n'):
+                    part = await asyncio.get_running_loop().sock_recv(control, 32 - len(status))
+                    if not part or len(status) + len(part) >= 32:
+                        raise ValueError('missing supervisor status')
+                    status.extend(part)
+                if status != b'0\n':
+                    raise ValueError('external signer failed status ' + repr(status))
                 return exact_event(stdout, request)
         finally:
             # Shield acquisition so cancellation cannot lose a newly spawned handle.
+            # EOF asks the live supervisor to retire its own group. No numeric
+            # process/group signal is ever sent by this parent, even after reap.
+            control.close()
             if child is None and creation is not None:
                 try:
                     child = await asyncio.wait_for(asyncio.shield(creation), 2)
@@ -93,16 +109,13 @@ class ExternalSigner:
                     creation.cancel()
                     await asyncio.gather(creation, return_exceptions=True)
                     raise RuntimeError('signer creation cleanup uncertain')
+            worker_control.close()
             for task in tasks:
                 if not task.done():
                     task.cancel()
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
             if child is not None:
-                try:
-                    os.killpg(child.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
                 child.stdin.close()
                 async def discard(stream):
                     while await stream.read(4096):

@@ -21,6 +21,11 @@ def callback(code, timeout=1):
 
 
 async def main():
+    parent_signals = []
+    def forbidden_signal(*args):
+        parent_signals.append(args)
+        raise AssertionError('parent must never signal numeric group')
+    os.killpg = forbidden_signal
     emit = 'import sys;sys.stdin.read();print(' + repr(json.dumps(event)) + ')'
     if await callback(emit)(request) != event:
         raise AssertionError('positive')
@@ -76,6 +81,29 @@ async def main():
     finally:
         release.set()
         asyncio.create_subprocess_exec = original
+    # Return a handle whose leader is already waited/reaped. Cleanup must send
+    # no numeric group signal, even when supervisor status is absent.
+    original = asyncio.create_subprocess_exec
+    async def reaped(*args, **kwargs):
+        child = await original(sys.executable, '-c', 'pass',
+                               stdin=asyncio.subprocess.PIPE,
+                               stdout=asyncio.subprocess.PIPE,
+                               stderr=asyncio.subprocess.PIPE,
+                               start_new_session=True)
+        await child.wait()
+        return child
+    asyncio.create_subprocess_exec = reaped
+    try:
+        try:
+            await callback(emit)(request)
+        except (ValueError, BrokenPipeError, ConnectionResetError):
+            pass
+        else:
+            raise AssertionError('missing supervisor status accepted')
+    finally:
+        asyncio.create_subprocess_exec = original
+    if parent_signals:
+        raise AssertionError('signal after reap')
     if hasattr(os, 'fork'):
         # Grandchild holds/writes inherited pipes while parent overflows output.
         import time
@@ -101,7 +129,7 @@ async def main():
         raise AssertionError('cancellation lost')
     if await sibling != event:
         raise AssertionError('sibling disturbed')
-    print('16 external adapter controls passed; synthetic output, no real signing')
+    print('17 external adapter controls passed; synthetic output, no real signing')
 
 
 if __name__ == '__main__':

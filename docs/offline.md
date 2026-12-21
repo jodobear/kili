@@ -23,7 +23,11 @@ For authorized external signing, a trusted caller may supply
 explicit environment from outside job data. The executable must accept draft
 JSON on stdin and emit exactly one signed event on stdout. The adapter does not
 discover keys or start itself from a stored job. It bounds each output stream,
-checks exact draft and ID, and reaps its process on cancellation/timeout.
+checks exact draft and ID, and reaps its supervisor on cancellation/timeout.
+The supervisor remains the live owner of its session until a private Unix
+control socket closes. Only that supervisor signals its own group. The caller
+never signals a numeric PID after reap. Cleanup drains both pipes with a
+two-second budget; missing cleanup evidence requires inspection, never retry.
 Kili owns cryptographic verification. The host reloads policy before signing
 and before releasing a response. See [host contract](schedule-host.md).
 No retry follows an uncertain send or a consumed job.
