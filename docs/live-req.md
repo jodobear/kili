@@ -132,7 +132,7 @@ to `retention_uncertain` when fresh accepted counts may exhaust capacity. Covera
 remains unknown; restoration neither refreshes timestamps nor resurrects grants.
 
 ```sh
-applecider-cli req --live --author AUTHOR_HEX --kind 1 --limit 20 \
+kili req --live --author AUTHOR_HEX --kind 1 --limit 20 \
   --timeout-ms 1000 --checkpoint-in /private/cache/previous \
   --checkpoint-out /private/cache/next ws://127.0.0.1:7777/
 ```

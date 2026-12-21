@@ -21,7 +21,7 @@ fn note(text: &str, time: u64) -> Value {
     .unwrap()
 }
 fn command(urls: &[String]) -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_applecider-cli"));
+    let mut c = Command::new(env!("CARGO_BIN_EXE_kili"));
     c.args([
         "req",
         "--live",
@@ -898,7 +898,7 @@ async fn initial_deadline_and_timely_eose_progress_with_full_stdout() {
             let mut argv: Vec<_> = cmd.as_std().get_args().map(|s| s.to_owned()).collect();
             let index = argv.iter().position(|s| s == "--timeout-ms").unwrap() + 1;
             argv[index] = "100".into();
-            cmd = Command::new(env!("CARGO_BIN_EXE_applecider-cli"));
+            cmd = Command::new(env!("CARGO_BIN_EXE_kili"));
             let mut child = cmd
                 .args(argv)
                 .stdin(Stdio::piped())

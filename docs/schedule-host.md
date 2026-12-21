@@ -27,7 +27,7 @@ remain outside the trust model.
 For a pre-signed job:
 
 ```sh
-python3 examples/schedule_host.py --cli /trusted/applecider-cli \
+python3 examples/schedule_host.py --cli /trusted/kili \
   --job /private/jobs/note --policy /private/authority/note.json
 ```
 
@@ -68,7 +68,7 @@ processes, independent policy files, a fixed public signed fixture and owned
 loopback WebSocket peers. No keys, real signer or public relay is used.
 
 ```sh
-CLI_UNDER_TEST=/trusted/applecider-cli python3 -B dev/test-schedule-host.py
+CLI_UNDER_TEST=/trusted/kili python3 -B dev/test-schedule-host.py
 ```
 
 Acceptance checks allowed ordered delivery, restart denial, malformed/default-deny

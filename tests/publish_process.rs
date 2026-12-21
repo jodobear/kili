@@ -10,7 +10,7 @@ fn event() -> Value {
     .clone()
 }
 fn command(urls: &[String]) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_applecider-cli"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_kili"));
     cmd.args(["publish", "--timeout-ms", "300"])
         .args(urls)
         .stdin(Stdio::piped())
@@ -205,7 +205,7 @@ async fn invalid_inputs_and_usage_never_contact() {
         assert_eq!(out.status.code(), Some(2));
         assert!(out.stdout.is_empty());
     }
-    let out = Command::new(env!("CARGO_BIN_EXE_applecider-cli"))
+    let out = Command::new(env!("CARGO_BIN_EXE_kili"))
         .args(["publish", "--help"])
         .output()
         .await

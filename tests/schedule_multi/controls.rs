@@ -142,7 +142,7 @@ async fn help_exposes_complete_ordered_schedule_grant() {
     ] {
         assert!(
             help.lines()
-                .any(|actual| actual.trim().strip_prefix("applecider-cli ") == Some(line))
+                .any(|actual| actual.trim().strip_prefix("kili ") == Some(line))
         );
     }
 }

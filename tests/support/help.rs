@@ -23,7 +23,7 @@ async fn help(name: &str) -> String {
 async fn scoped_help_streams_limits_and_refusals() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let main = help("").await;
-    assert!(main.starts_with("applecider-cli <command> [options]\n"));
+    assert!(main.starts_with("kili <command> [options]\n"));
     assert!(main.lines().count() < 30, "main is a command index");
     assert_eq!(
         timeout(Duration::from_secs(3), command(&["-h".into()]).output())
@@ -44,7 +44,7 @@ async fn scoped_help_streams_limits_and_refusals() {
         ] {
             assert!(text.contains(section), "{name} missing {section}");
         }
-        assert!(text.contains(&format!("applecider-cli {name}")));
+        assert!(text.contains(&format!("kili {name}")));
         match name {
             "req" => {
                 for contract in [
@@ -184,7 +184,7 @@ async fn documented_examples_run_offline_and_on_owned_loopback() {
             .unwrap();
         for line in examples
             .lines()
-            .filter_map(|line| line.strip_prefix("  applecider-cli "))
+            .filter_map(|line| line.strip_prefix("  kili "))
         {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("ws://{}/", listener.local_addr().unwrap());
@@ -225,7 +225,7 @@ async fn documented_examples_run_offline_and_on_owned_loopback() {
             // is supplied separately, so quoting, flags, redirects and paths are tested.
             let mut cmd = Command::new("sh");
             cmd.args(["-c", &format!("exec \"$CLI\" {line}")])
-                .env("CLI", env!("CARGO_BIN_EXE_applecider-cli"))
+                .env("CLI", env!("CARGO_BIN_EXE_kili"))
                 .env("AUTHOR", AUTHOR)
                 .env("RELAY", &url)
                 .env("APPROVED_ID", event["id"].as_str().unwrap())

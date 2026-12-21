@@ -160,7 +160,7 @@ async fn run(args: args::Args) -> Result<bool, Error> {
         };
         if value["clean"] != true || retention_uncertain {
             diagnostic(format_args!(
-                "applecider-cli: partial source {}",
+                "kili: partial source {}",
                 serde_json::to_string(url)?
             ));
         }
@@ -205,13 +205,13 @@ async fn main() {
         Ok(None) => write_help(help::MAIN),
         Ok(Some(args::Command::Help(text))) => write_help(text),
         Err(e) => {
-            diagnostic(format_args!("applecider-cli: {e}"));
+            diagnostic(format_args!("kili: {e}"));
             2
         }
         Ok(Some(args::Command::Serve(path))) => match relay::run(&path).await {
             Ok(()) => 0,
             Err(error) => {
-                diagnostic(format_args!("applecider-cli: serve: {error}"));
+                diagnostic(format_args!("kili: serve: {error}"));
                 2
             }
         },
@@ -223,7 +223,7 @@ async fn main() {
             #[cfg(not(target_os = "linux"))]
             {
                 let _ = args;
-                diagnostic(format_args!("applecider-cli: schedule requires Linux"));
+                diagnostic(format_args!("kili: schedule requires Linux"));
                 2
             }
         }
@@ -234,7 +234,7 @@ async fn main() {
             Ok(false) => 1,
             Err(e) => {
                 // Debug string escaping prevents untrusted terminal controls.
-                diagnostic(format_args!("applecider-cli: {:?}", e.to_string()));
+                diagnostic(format_args!("kili: {:?}", e.to_string()));
                 1
             }
         },

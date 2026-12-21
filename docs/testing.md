@@ -99,7 +99,7 @@ Use `--embedded` to run both roles in separate processes from the same
 verified binary. The HTTP rejection control still uses its own helper.
 
 ```sh
-CLI_BIN="$PWD/target/debug/applecider-cli"
+CLI_BIN="$PWD/target/debug/kili"
 CLI_SHA=$(sha256sum "$CLI_BIN" | cut -d ' ' -f1)
 work=$(mktemp -d "$HOME/.cache/tmp/embedded.XXXXXXXX")
 dev/check-relay --cli "$CLI_BIN" --cli-sha256 "$CLI_SHA" --embedded \
@@ -114,21 +114,14 @@ To compare with the standalone relay, replace `--embedded` with
 `dev/check-relay` checks trusted prebuilt CLI/relay handoff on owned IPv4 loopback
 peers. Uses Python 3 stdlib and explicit CLI/relay binaries. No builds,
 public relays or added packages. Supply trusted binaries and SHA256 digests.
-The `ordered_reads` scenario must match `../applecider-dev-relay/scenarios/read.json`
+The `ordered_reads` scenario must match `relay/scenarios/read.json`
 with SHA256 `0fd30e130d2042691961a9f240eec6feab5ab70922eea06b91a2b26921925851`.
-Runner checks all hashes before starting either binary. Example after building
-both tools into their respective `target` directories:
+Runner checks all hashes before starting either binary. Run the controls separately.
 
 ```sh
 export TMPDIR="$HOME/.cache/tmp" TMP="$HOME/.cache/tmp" TEMP="$HOME/.cache/tmp"
-python3 dev/test-check-relay.py
-CLI_BIN="$PWD/target/debug/applecider-cli"
-RELAY_BIN="$(cd ../applecider-dev-relay && pwd)/target/debug/applecider-dev-relay"
-dev/check-relay \
-  --cli "$CLI_BIN" --cli-sha256 "$(sha256sum "$CLI_BIN" | cut -d ' ' -f1)" \
-  --relay "$RELAY_BIN" --relay-sha256 "$(sha256sum "$RELAY_BIN" | cut -d ' ' -f1)" \
-  --scenario "$PWD/../applecider-dev-relay/scenarios/read.json" \
-  --out "$HOME/.cache/tmp/check-relay-run-1"
+python3 -B dev/test-check-relay.py
+python3 -B dev/test-check-publish.py
 ```
 
 Use a new output directory for each run. Output must live below
@@ -170,7 +163,7 @@ Diagnostics wait at most 50 ms per call; unread stderr cannot prevent process
 exit. SDK lease-monitor and control tasks join before SDK/network teardown.
 Blocked OS stdio work may remain until explicit process exit, as above.
 
-`cargo test --locked --offline --bin applecider-cli retirement_` runs four
+`cargo test --locked --offline --bin kili retirement_` runs four
 public-SDK retirement regressions. SDK clock callback gates apply after lease
 check, before verification/report publication. Controller signals stop or reaches
 initial deadline while apply is in flight. When concurrent execution permits,
@@ -219,19 +212,8 @@ stdin delivery, short writes and write/flush/close errors. Existing
 `dev/check-relay` owns supervision; no second supervisor. Controls run in native
 CI without products or sockets. Keep signed event bytes and expected outcomes fixed.
 
-After building trusted CLI and relay binaries:
-
-```sh
-export TMPDIR="$HOME/.cache/tmp" TMP="$HOME/.cache/tmp" TEMP="$HOME/.cache/tmp"
-CLI_BIN="$PWD/target/debug/applecider-cli"
-RELAY_BIN="$(cd ../applecider-dev-relay && pwd)/target/debug/applecider-dev-relay"
-python3 -B dev/check-publish \
-  --cli "$CLI_BIN" --cli-sha256 "$(sha256sum "$CLI_BIN" | cut -d ' ' -f1)" \
-  --relay "$RELAY_BIN" --relay-sha256 "$(sha256sum "$RELAY_BIN" | cut -d ' ' -f1)" \
-  --out "$HOME/.cache/tmp/check-publish-run-1"
-```
-
-Use fresh output directory. Runner verifies binary and pinned fixture hashes
+Run the [embedded publication check](#cli-and-development-relay) with a fresh
+output directory. Runner verifies binary and pinned fixture hashes
 before startup. Cases cover acceptance/rejection/lost reply/silence,
 mixed destinations, HTTP rejection, input invalidity, total-input limits and
 actual SDK EVENT sizes 65536/65537. Complete stdin write/flush/close required;
@@ -306,7 +288,7 @@ Ignored `crash_child` helper runs only through owning SIGKILL test.
 ```sh
 cargo test --locked --offline --test schedule_run_process
 cargo test --locked --offline --test schedule_run_controls
-cargo test --locked --offline --bin applecider-cli schedule::
+cargo test --locked --offline --bin kili schedule::
 ```
 
 Use [SDK replay](#sdk-replay) for both G2 suites. Parent owns actual SDK replay,
@@ -329,7 +311,7 @@ indices, crash evidence, aggregate ACKs and failed output. Two guard controls
 prove concurrent later-contact detection and normal release. Sealed source SHA256
 `efa08be38e968f26691749d1ab608fae078c36d5d28293021ba76832b4c6d950`.
 
-`cargo test --locked --offline --bin applecider-cli schedule::multi_tests` adds
+`cargo test --locked --offline --bin kili schedule::multi_tests` adds
 compile-time-only clock/stop/checkpoint tests at both indices. Reservation and
 terminal commit write/file-sync/rename/directory-sync faults preserve complete
 snapshots. Clock edges/failure, permissions, identity/content/grant changes,
@@ -353,7 +335,7 @@ suites selected by [SDK replay](#sdk-replay).
 
 ## Shutdown-result and supervisor regressions
 
-`cargo test --locked --offline --bin applecider-cli actual_shutdown_failure`
+`cargo test --locked --offline --bin kili actual_shutdown_failure`
 runs four independent cases: first/second peer, with/without latched stop.
 Compile-time-only result seam changes actual `Publication.shutdown_ok` after
 real matching ACK and clean owned transport. Production refusal gate then must
@@ -387,7 +369,7 @@ plus unchanged create/show/cancel syntax. Original G1/G2 process assertions rema
 | --- | --- |
 | Full native suite plus sealed G4 | `dev/check-g4` |
 | Signer interruption and restart, including `g4_sigint_during_signer_wait_consumes_without_attempt` and `g4_contention_kill_recovery_no_repeat` | `dev/check-g4-suite` |
-| Owner checkpoints, including `owner_actual_sigkill_claim_reply_signed_recovery_no_repeat` | `cargo test --locked --offline --bin applecider-cli deferred:: -- --test-threads=1` |
+| Owner checkpoints, including `owner_actual_sigkill_claim_reply_signed_recovery_no_repeat` | `cargo test --locked --offline --bin kili deferred:: -- --test-threads=1` |
 | Process pipes, output and listener cleanup | `cargo test --locked --offline --test deferred_process -- --test-threads=1` |
 
 Check for the named test's `... ok` line. Filtering `deferred_process` by a
@@ -414,8 +396,9 @@ archived CLI/SDK pair. Each run isolates sources, fixtures, output, build and
 image directories. The integrator owns paired replay and records local CI results.
 
 Frozen `acceptance/g4.rs`, SHA256
-`f6a64eb75d9a670bd954c7f19e9ab60eedb47d6843703159a7dc4f64ef11d93f`,
-owns 47 cases. Fixtures copied byte-for-byte from reviewed independent acceptance.
+`0addde4bf2da8dae3e2b61ab465d9d101ce6974e164a63454ee99146379c9cf4`,
+owns 47 cases. The rename changes only the expected diagnostic prefix and
+line wrapping. Signed fixtures and case selection stay unchanged.
 Opt-in target requires `CLI_UNDER_TEST` and private `SCHEDULE_TEST_ROOT`; command
 sets both. Run serially. Frozen closure oracle reconnects to recently released
 ephemeral ports; parallel listener-refusal failures remain unresolved. Preserve sealed
@@ -527,7 +510,7 @@ listener refusal checked. Checkpoint fault is controlled injection, not power-lo
 or naturally observed fsync error.
 
 ```sh
-cargo test --locked --offline --bin applecider-cli terminal_save_transitions_all_indices -- --test-threads=1 --nocapture
+cargo test --locked --offline --bin kili terminal_save_transitions_all_indices -- --test-threads=1 --nocapture
 ```
 
 Owner hook paths retire listeners across refusal, permission restoration and
@@ -543,7 +526,7 @@ production timeout flag or cross-platform claim.
 
 ## Independent host authorization
 
-After building the trusted CLI, run `CLI_UNDER_TEST="$PWD/target/debug/applecider-cli" python3 -B dev/test-schedule-host.py`.
+After building the trusted CLI, run `CLI_UNDER_TEST="$PWD/target/debug/kili" python3 -B dev/test-schedule-host.py`.
 The [host guide](schedule-host.md) describes independent policy, reload cutoffs and
 restart/contact-count acceptance. CI runs this check after the native build.
 

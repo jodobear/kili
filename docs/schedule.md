@@ -15,9 +15,9 @@ input and the host pipe protocol.
 
 ```sh
 mkdir -m 700 jobs
-applecider-cli schedule create --job jobs/note --due 60 --expires 61 ws://127.0.0.1:17777/ < event.json
-applecider-cli schedule show --job jobs/note
-applecider-cli schedule cancel --job jobs/note
+kili schedule create --job jobs/note --due 60 --expires 61 ws://127.0.0.1:17777/ < event.json
+kili schedule show --job jobs/note
+kili schedule cancel --job jobs/note
 ```
 
 Supply each required option once. `create` requires explicit ASCII decimal u64
@@ -103,7 +103,7 @@ execution authority.
 ## One explicit foreground attempt
 
 ```sh
-applecider-cli schedule run --job jobs/note --allow-id VERIFIED_ID --timeout-ms 3000 ws://127.0.0.1:17777/
+kili schedule run --job jobs/note --allow-id VERIFIED_ID --timeout-ms 3000 ws://127.0.0.1:17777/
 ```
 
 Each option required exactly once. Timeout ASCII decimal 1..=60000 ms. URL uses
@@ -164,7 +164,7 @@ and shared SDK scheduling remain future work. Host adapter adds no SDK API.
 For 2..=8 stored destinations, supply every canonical URL in stored order:
 
 ```sh
-applecider-cli schedule run --job jobs/note --allow-id VERIFIED_ID --timeout-ms 3000 ws://127.0.0.1:17777/ ws://127.0.0.1:17778/
+kili schedule run --job jobs/note --allow-id VERIFIED_ID --timeout-ms 3000 ws://127.0.0.1:17777/ ws://127.0.0.1:17778/
 ```
 
 Exact verified ID and fresh complete grant required. Missing subset, excess or

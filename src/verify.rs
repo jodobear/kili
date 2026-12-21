@@ -75,10 +75,10 @@ pub async fn execute(jsonl: bool) -> i32 {
             Ok(true) => 0,
             Ok(false) => 1,
             // Error text can come from OS stdio, never from event input.
-            Err(_) => { crate::diagnostic(format_args!("applecider-cli: verification input/output failed")); 1 }
+            Err(_) => { crate::diagnostic(format_args!("kili: verification input/output failed")); 1 }
         },
         _ = tokio::signal::ctrl_c() => {
-            crate::diagnostic(format_args!("applecider-cli: verification interrupted"));
+            crate::diagnostic(format_args!("kili: verification interrupted"));
             1
         }
     }

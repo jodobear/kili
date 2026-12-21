@@ -40,7 +40,7 @@ fn fixture() -> Value {
 }
 async fn call(action: &str, job: &Path, expected: i32) -> Value {
     timeout(Duration::from_secs(5), async {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_applecider-cli"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_kili"));
         cmd.args(["schedule", action, "--job"])
             .arg(job)
             .stdin(Stdio::piped())

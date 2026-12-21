@@ -93,7 +93,7 @@ class PreparationTests(unittest.TestCase):
         self.previous = Path.cwd()
         os.chdir(self.root)
         self.addCleanup(os.chdir, self.previous)
-        self.package = 'applecider' if 'rustic-applesauce' in str(Path(spec.origin).resolve()) else 'applecider-cli'
+        self.package = 'kili'
         self.host = 'x86_64-unknown-linux-gnu'
         self.commands = []
         (self.root / 'Cargo.toml').write_text(

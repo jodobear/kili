@@ -47,15 +47,15 @@ pub async fn execute(args: args::Args) -> i32 {
     let event = tokio::select! {
         event = input() => match event {
             Ok(event) => event,
-            Err(e) => { diagnostic(format_args!("applecider-cli: {:?}", e.to_string())); return 2; }
+            Err(e) => { diagnostic(format_args!("kili: {:?}", e.to_string())); return 2; }
         },
-        _ = tokio::signal::ctrl_c() => { diagnostic(format_args!("applecider-cli: interrupted before publication")); return 1; }
+        _ = tokio::signal::ctrl_c() => { diagnostic(format_args!("kili: interrupted before publication")); return 1; }
     };
     match run(args, event).await {
         Ok(true) => 0,
         Ok(false) => 1,
         Err(e) => {
-            diagnostic(format_args!("applecider-cli: {:?}", e.to_string()));
+            diagnostic(format_args!("kili: {:?}", e.to_string()));
             1
         }
     }
@@ -170,13 +170,13 @@ pub(crate) async fn attempt_with_cleanup(
                     Some(Ok(ack)) => (if ack.accepted { "accepted" } else { "rejected" }, Some(ack.message)),
                     Some(Err(e)) => {
                         let outcome = if matches!(&e, PooledRelayError::Relay(PublishError::Admission(_) | PublishError::CapabilityMissing(_))) { "unsent" } else { "unknown" };
-                        diagnostic(format_args!("applecider-cli: {:?}", e.to_string()));
+                        diagnostic(format_args!("kili: {:?}", e.to_string()));
                         (outcome, None)
                     },
                     None => ("unknown", None),
                 },
                 _ = stop => {
-                    diagnostic(format_args!("applecider-cli: interrupted; publication outcome unknown"));
+                    diagnostic(format_args!("kili: interrupted; publication outcome unknown"));
                     ("unknown", None)
                 },
             }

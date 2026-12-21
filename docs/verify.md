@@ -1,9 +1,9 @@
 # Offline verify
 
 ```sh
-applecider-cli verify < signed-event.json
-applecider-cli verify --jsonl < signed-events.jsonl
-applecider-cli verify --help
+kili verify < signed-event.json
+kili verify --jsonl < signed-events.jsonl
+kili verify --help
 ```
 
 No relay, credential or signer access. Default mode reads one event object

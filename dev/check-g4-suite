@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import tempfile
 
-SEAL = "f6a64eb75d9a670bd954c7f19e9ab60eedb47d6843703159a7dc4f64ef11d93f"
+SEAL = "0addde4bf2da8dae3e2b61ab465d9d101ce6974e164a63454ee99146379c9cf4"
 COUNT = 47
 
 
@@ -41,11 +41,11 @@ def main():
         work = Path(work)
         target = work/"target"
         os.environ["CARGO_TARGET_DIR"] = str(target)
-        output = cargo("build", "--locked", "--offline", "--bin", "applecider-cli",
+        output = cargo("build", "--locked", "--offline", "--bin", "kili",
                        "--target-dir", str(target), "--message-format=json")
         records = [json.loads(line) for line in output.splitlines() if line.strip()]
         artifacts = [r for r in records if r.get("reason") == "compiler-artifact"
-                     and r.get("target", {}).get("name") == "applecider-cli"
+                     and r.get("target", {}).get("name") == "kili"
                      and r["target"].get("kind") == ["bin"]
                      and r.get("profile", {}).get("test") is False]
         if len(artifacts) != 1 or artifacts[0].get("fresh") is not False:
@@ -58,7 +58,7 @@ def main():
         expected = digest(binary)
         image = work/"cli"
         image.mkdir(mode=0o700)
-        frozen = image/"applecider-cli"
+        frozen = image/"kili"
         shutil.copyfile(binary, frozen)
         frozen.chmod(0o700)
         os.environ["CLI_UNDER_TEST"] = str(frozen)
