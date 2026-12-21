@@ -2,7 +2,7 @@
 
 `kili id npub HEX` encodes a public key. `kili id note HEX` encodes an event ID.
 `kili id hex BECH32` decodes an npub or note. Each emits one JSONL identifier
-record. Inputs are at most128 bytes. Secret identifiers and other NIP-19 forms
+record. Inputs are at most 128 bytes. Secret identifiers and other NIP-19 forms
 are refused. These commands perform no network operations.
 
 Prepare an unsigned note with explicit public identity, time and kind:
@@ -11,10 +11,10 @@ Prepare an unsigned note with explicit public identity, time and kind:
 printf hello | kili draft --pubkey 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798 --created-at 60 --kind 1
 ```
 
-Content is UTF-8, at most65536 bytes. Output contains pubkey, created_at, kind,
-empty tags and exact content. It contains no ID or signature. Timestamp0 and
-kind0 are allowed. All options are required once. No clock or identity is inferred.
-Exit0 means output written,2 means invalid input,1 means output failure.
+Content is UTF-8, at most 65536 bytes. Output contains pubkey, created_at, kind,
+empty tags and exact content. It contains no ID or signature. Timestamp 0 and
+kind 0 are allowed. All options are required once. No clock or identity is inferred.
+Exit 0 means output written,2 means invalid input, 1 means output failure.
 A draft grants no permission to sign, schedule or publish.
 
 For authorized external signing, a trusted caller may supply

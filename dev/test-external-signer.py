@@ -39,6 +39,56 @@ async def main():
         except (ValueError, TimeoutError, BrokenPipeError, ConnectionResetError):
             continue
         raise AssertionError('bad signer accepted')
+    raw = json.dumps(event)
+    invalid = [raw[:-1] + ',"kind":1}', raw.replace('"tags": ' + json.dumps(event['tags']), '"tags": [{"x":1,"x":2}]')]
+    for field, value in [('kind', True), ('kind', 1.0), ('created_at', False), ('created_at', float(event['created_at']))]:
+        invalid.append(json.dumps(dict(event, **{field: value})))
+    for response in invalid:
+        try:
+            await callback('import sys;sys.stdin.read();print(' + repr(response) + ')')(request)
+        except ValueError:
+            continue
+        raise AssertionError('ambiguous reply accepted')
+    # Cancellation after OS spawn, before create_subprocess_exec returns handle.
+    original = asyncio.create_subprocess_exec
+    entered, release = asyncio.Event(), asyncio.Event()
+    spawned = []
+    async def delayed(*args, **kwargs):
+        child = await original(*args, **kwargs)
+        spawned.append(child)
+        entered.set()
+        await release.wait()
+        return child
+    asyncio.create_subprocess_exec = delayed
+    pending = asyncio.create_task(callback('import time;time.sleep(10)')(request))
+    try:
+        await entered.wait()
+        pending.cancel()
+        release.set()
+        try:
+            await pending
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError('spawn cancellation lost')
+        if any(child.returncode is None for child in spawned):
+            raise AssertionError('spawned child abandoned')
+    finally:
+        release.set()
+        asyncio.create_subprocess_exec = original
+    if hasattr(os, 'fork'):
+        # Grandchild holds/writes inherited pipes while parent overflows output.
+        import time
+        began = time.monotonic()
+        code = "import os,time; p=os.fork(); os.write(1,b'x'*200000); os.write(2,b'y'*200000); time.sleep(10)"
+        try:
+            await callback(code, .5)(request)
+        except (ValueError, TimeoutError):
+            pass
+        else:
+            raise AssertionError('overflow accepted')
+        if time.monotonic() - began > 3:
+            raise AssertionError('pipe cleanup exceeded bound')
     slow = asyncio.create_task(callback('import time;time.sleep(10)')(request))
     sibling = asyncio.create_task(callback(emit)(request))
     await asyncio.sleep(.05)
@@ -51,7 +101,7 @@ async def main():
         raise AssertionError('cancellation lost')
     if await sibling != event:
         raise AssertionError('sibling disturbed')
-    print('8 external adapter process controls passed; synthetic output, no real signing')
+    print('16 external adapter controls passed; synthetic output, no real signing')
 
 
 if __name__ == '__main__':

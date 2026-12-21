@@ -12,6 +12,38 @@ import signal
 LIMIT = 131072
 
 
+def unique(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('duplicate signer field')
+        result[key] = value
+    return result
+
+
+def noninteger(_):
+    raise ValueError('noninteger signer number')
+
+
+def exact_event(raw, request):
+    event = json.loads(raw, object_pairs_hook=unique, parse_float=noninteger,
+                       parse_constant=noninteger)
+    if not isinstance(event, dict) or set(event) != {'id', 'sig', *request['draft']}:
+        raise ValueError('external signer schema')
+    for key in ('id', 'sig'):
+        size = 64 if key == 'id' else 128
+        value = event[key]
+        if type(value) is not str or len(value) != size or any(c not in '0123456789abcdef' for c in value):
+            raise ValueError('external signer encoding')
+    actual = {k: event[k] for k in request['draft']}
+    # JSON spelling distinguishes bool/int and float/int, including nested tags.
+    if (json.dumps(actual, sort_keys=True, allow_nan=False) !=
+            json.dumps(request['draft'], sort_keys=True, allow_nan=False) or
+            event['id'] != request['id']):
+        raise ValueError('external signer changed intent')
+    return event
+
+
 class ExternalSigner:
     def __init__(self, argv, *, env, timeout=3):
         if not argv or not os.path.isabs(argv[0]) or not 0 < timeout <= 4:
@@ -23,12 +55,14 @@ class ExternalSigner:
     async def __call__(self, request):
         child = None
         tasks = []
+        creation = None
         try:
             async with asyncio.timeout(self.timeout):
-                child = await asyncio.create_subprocess_exec(
+                creation = asyncio.create_task(asyncio.create_subprocess_exec(
                     *self.argv, stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                    env=self.env, start_new_session=True)
+                    env=self.env, start_new_session=True))
+                child = await asyncio.shield(creation)
                 async def bounded(stream):
                     raw = bytearray()
                     while True:
@@ -49,23 +83,30 @@ class ExternalSigner:
                 stdout, _ = await asyncio.gather(*tasks)
                 if await child.wait() != 0:
                     raise ValueError('external signer failed')
-                event = json.loads(stdout)
-                if (not isinstance(event, dict) or
-                        set(event) != {'id', 'sig', *request['draft']} or
-                        any(event.get(k) != v for k, v in request['draft'].items()) or
-                        event.get('id') != request['id']):
-                    raise ValueError('external signer changed intent')
-                return event
+                return exact_event(stdout, request)
         finally:
-            if child is not None:
-                # Retire descendants in this callback's owned session too.
+            # Shield acquisition so cancellation cannot lose a newly spawned handle.
+            if child is None and creation is not None:
                 try:
-                    os.killpg(child.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                await child.wait()
+                    child = await asyncio.wait_for(asyncio.shield(creation), 2)
+                except TimeoutError:
+                    creation.cancel()
+                    await asyncio.gather(creation, return_exceptions=True)
+                    raise RuntimeError('signer creation cleanup uncertain')
             for task in tasks:
                 if not task.done():
                     task.cancel()
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
+            if child is not None:
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                child.stdin.close()
+                async def discard(stream):
+                    while await stream.read(4096):
+                        pass
+                # Drain after overflow as well. wait() alone can hang on paused pipes.
+                await asyncio.wait_for(asyncio.gather(
+                    discard(child.stdout), discard(child.stderr), child.wait()), 2)
