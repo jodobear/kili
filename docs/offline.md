@@ -7,8 +7,9 @@ for decoding. Encoding uses `"format":"npub"` or `"format":"note"`, with the
 encoded string in `value`. Read `value`, never guess among object fields.
 Decoding requires canonical lowercase npub/note text, including padding and
 Bech32 checksum. Hex encoding inputs retain existing hex-case acceptance.
-Inputs are at most 128 bytes. Secret identifiers and other NIP-19 forms
-are refused. These commands perform no network operations.
+These three commands accept at most 128 bytes. The hex decoder accepts only
+npub and note. See [public pointers](#public-pointers) for other public forms.
+No identifier command accepts a secret key or contacts a relay.
 
 Prepare an unsigned note with explicit public identity, time and kind:
 
@@ -40,24 +41,30 @@ No retry follows an uncertain send or a consumed job.
 ## Public pointers
 
 `id nevent ID [--author HEX] [--kind N] [--relay URL ...]` encodes an event
-pointer. Author and kind are optional, explicit inputs; neither is inferred from
-an event ID. `id nprofile PUBKEY [--relay URL ...]` encodes a profile pointer.
+pointer. Supply the author and kind separately when known.
+`id nprofile PUBKEY [--relay URL ...]` encodes a profile pointer.
 `id naddr IDENTIFIER --author HEX --kind N [--relay URL ...]` encodes an address.
-The identifier may be empty. Keys must be valid lowercase public keys; kinds
-are decimal 0..=65535.
+The identifier may be empty. Use lowercase hex for public keys and decimal
+integers from 0 through 65535 for kinds.
 
 `id inspect CODE` accepts canonical lowercase nevent, nprofile and naddr.
-The identifier JSONL envelope stays the same. Encoders return a string `value`;
-inspection returns an object `value` with ordered `relays`, plus `id` and optional
-`author`/`kind`, `pubkey`, or `identifier`/`pubkey`/`kind`, respectively.
-Inspection preserves valid TLV order differences without requiring encoder order.
-Unknown fields, duplicate identity fields, malformed lengths, invalid UTF-8,
-keys, padding or checksums are refused. Secret forms are never accepted.
+Encoders return the encoded string in the JSONL record’s `value` field.
+Inspection returns an object in `value` with an ordered `relays` array.
 
-Pointers have a 1023-byte encoded limit and at most 8 relay hints. Each TLV field,
-including the address identifier, has a 255-byte UTF-8 wire limit. Hints must pass strict relay-identity validation, including rejection of raw
-whitespace, controls, fragments and userinfo. Valid original hint spelling stays
-unchanged. Hints remain untrusted data; these commands never open a connection
-or grant permission to contact a relay. Existing npub/note/hex behavior and its
-128-byte limit remain. Invalid input exits 2 with empty stdout; output failure
+| Pointer | Other fields |
+| --- | --- |
+| nevent | `id`, optional `author` and `kind` |
+| nprofile | `pubkey` |
+| naddr | `identifier`, `pubkey`, `kind` |
+
+Inspection accepts valid fields in any order. It rejects unknown fields,
+duplicate identity fields, malformed lengths, invalid UTF-8, invalid keys,
+noncanonical padding and bad checksums.
+
+Pointers have a 1023-byte encoded limit and at most 8 relay hints. Each TLV
+value can occupy at most 255 bytes, including the UTF-8 address identifier.
+Relay validation rejects raw whitespace, controls, fragments and nonempty
+credentials. Valid hints keep their original spelling, including an empty
+userinfo marker such as `wss://@relay.example/`. A hint grants no permission
+to contact a relay. Invalid input exits 2 with empty stdout. Output failure
 exits 1. Diagnostics go to stderr.
