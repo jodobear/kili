@@ -183,10 +183,10 @@ class Acceptance(unittest.TestCase):
         return p, marker
 
     def cleanup_worker(self, p):
-        try:
-            os.killpg(p.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        # Popen.kill polls under its wait lock; never signal an already reaped
+        # worker or infer ownership of its former process group.
+        if p.poll() is None:
+            p.kill()
         p.communicate(timeout=8)
 
     def run_host(self, job, policy, behavior='ok'):
@@ -390,4 +390,13 @@ if __name__ == '__main__':
         raise SystemExit(worker())
     if not CLI:
         raise SystemExit('CLI_UNDER_TEST must name a trusted freshly built CLI')
+    subprocess.run([sys.executable, '-B', str(ROOT / 'dev/test-schedule-cleanup.py')],
+                   check=True, timeout=10)
+    for flags in (['-B'], ['-O', '-B']):
+        subprocess.run([sys.executable, *flags, str(ROOT / 'dev/test-host-launch.py')],
+                       check=True, timeout=30)
+        subprocess.run([sys.executable, *flags, str(ROOT / 'dev/test-host-retirement.py')],
+                       check=True, timeout=15)
+        subprocess.run([sys.executable, *flags, str(ROOT / 'dev/test-external-signer.py')],
+                       check=True, timeout=15)
     unittest.main()

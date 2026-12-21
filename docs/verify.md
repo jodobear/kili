@@ -61,7 +61,7 @@ may leave incomplete/missing records. Consumers must check process exit.
 Nak-style workflows still require this CLI's documented arguments and schemas.
 No drop-in compatibility claim for any nak version. Offline verification accepts
 original event objects only and returns indexed five-key records. It has no relay
-or signer access. `req` requires bounded kind-1 author filters; `publish` accepts
+or signer access. `req` requires bounded explicit author and kind filters; `publish` accepts
 pre-signed events only. Network commands require explicit loopback destinations.
 See [finite requests](req.md), [live requests](live-req.md), [publication](publish.md)
 and [Linux scheduling, including sign-later](schedule.md) before adapting scripts.

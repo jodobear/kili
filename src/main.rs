@@ -1,9 +1,11 @@
 mod args;
 #[cfg(unix)]
 mod checkpoint;
+mod clock;
 mod event;
 mod help;
 mod live;
+mod offline;
 mod publish;
 #[cfg(target_os = "linux")]
 mod schedule;
@@ -71,7 +73,7 @@ async fn run(args: args::Args) -> Result<bool, Error> {
         .map(|s| pool.relay(s))
         .collect::<Result<Vec<_>, _>>()?;
     let store = EventStore::new().with_event_capacity(Capacity::new(STORE_CAPACITY)?);
-    let (client, driver) = WebSocketClient::open(store, Capacity::new(8)?, || 0);
+    let (client, driver) = WebSocketClient::open(store, Capacity::new(8)?, clock::unix_seconds);
     let network = tokio::spawn(network);
     let owner = tokio::spawn(driver);
     let reads = join_all(relays.iter().map(|relay| {
@@ -227,6 +229,7 @@ async fn main() {
                 2
             }
         }
+        Ok(Some(args::Command::Offline(args))) => offline::execute(args).await,
         Ok(Some(args::Command::Verify { jsonl })) => verify::execute(jsonl).await,
         Ok(Some(args::Command::Request(args))) if args.publish => publish::execute(*args).await,
         Ok(Some(args::Command::Request(args))) => match run(*args).await {

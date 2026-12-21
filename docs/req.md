@@ -3,7 +3,7 @@
 For `req --live`, see [live contract](live-req.md). This page covers finite mode.
 
 ```text
-kili req --author HEX --kind 1 --limit N --timeout-ms MS URL [URL ...]
+kili req --author HEX --kind KIND --limit N --timeout-ms MS URL [URL ...]
 ```
 
 All four options required exactly once. Options may appear between URLs.
@@ -15,7 +15,7 @@ generic diagnostic and exit 2. No stdin filters, config files or ambient destina
 | Input | Accepted |
 |---|---|
 | Author | Exactly 64 lowercase hex digits |
-| Kind | Exactly `1` |
+| Kind | Decimal integer 0..=65535 |
 | Limit | Decimal integer 1..=1000 |
 | Timeout | Decimal milliseconds 1..=60000 |
 | Relays | 1..=8 distinct explicit URLs |
@@ -30,7 +30,7 @@ URLs canonicalize through SDK relay identity; port 80 becomes implicit in output
 Each peer gets one concurrent finite request with author, kind and wire limit.
 No retries. Deadline covers its request, including connection setup.
 Relay limits remain advisory. CLI filters and verifies received events locally,
-deduplicates IDs, then selects at most N retained notes across peers.
+deduplicates IDs, then selects at most N retained events across peers.
 Public SDK owns signature/ID verification, store admission, source sightings and
 selection. Order: newest `created_at` first, ascending event ID on ties.
 Each process starts with an empty store. No persistence.
@@ -99,7 +99,7 @@ read as failure. Oversize messages fail transport. SDK store may evict oldest
 insertions after 8192 distinct events. CLI conservatively marks all reports
 `retention_uncertain:true` when accepted counts exceed 8192, including duplicates.
 This flag forces exit 1 even when each relay's evidence remains clean.
-Selection then covers retained notes only. No global-newest claim after eviction.
+Selection then covers retained events only. No global-newest claim after eviction.
 
 Timeout is an operation deadline, not a strict process runtime bound.
 Verification and scheduling can delay timers. Cleanup joins both SDK and
@@ -120,7 +120,7 @@ Sources already shut down before stdout writes, including failure writes.
 
 ## Scope and nak differences
 
-This first path covers finite verified kind-1 reads from owned loopback peers.
+This first path covers finite verified filtered reads from owned loopback peers.
 Compared with nak-style workflows, it requires explicit bounded author/kind
 filters, verifies received notes and reports source outcomes as structured JSONL.
 No arbitrary filter JSON, implicit relays, live subscriptions, general Internet

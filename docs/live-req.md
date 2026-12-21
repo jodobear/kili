@@ -1,7 +1,7 @@
 # Live req acceptance
 
 `req --live` adds live reads. Finite req contract stays unchanged.
-Same required author, kind 1, limit, timeout and canonical loopback peers.
+Same required author, kind 0..=65535, limit, timeout and canonical loopback peers.
 Duplicate `--live` fails usage before contact. No retries or broader filters.
 Current SDK pin: `689a23e22bfd87169c2205d9ea8a6159b9493c8e`.
 
@@ -99,7 +99,7 @@ Finite reads retain their previous executor path. Finite/live reads share curren
 
 Opt in with `--checkpoint-in FILE`, `--checkpoint-out FILE`, or both. These flags
 require Unix `req --live`. Finite requests and publication refuse them. Existing
-explicit author, kind 1, limit, timeout and loopback relay arguments remain
+explicit author, kind 0..=65535, limit, timeout and loopback relay arguments remain
 required. A cache file supplies no destinations, signing permission or execution
 grant. Restore never reconnects to retained source sightings by itself.
 

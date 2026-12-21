@@ -107,19 +107,25 @@ def matches(row, p):
             raise Denied('event differs from authority')
 
 
-async def start(cli, *args):
-    return await asyncio.create_subprocess_exec(str(cli), 'schedule', *args,
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL, limit=LIMIT + 1)
+import importlib.util
+_owned_spec = importlib.util.spec_from_file_location('owned_process', Path(__file__).with_name('owned_process.py'))
+_owned = importlib.util.module_from_spec(_owned_spec)
+_owned_spec.loader.exec_module(_owned)
+
+
+async def start(cli, *args, before_launch=None):
+    return await _owned.OwnedProcess.open(
+        [str(cli), 'schedule', *args], limit=LIMIT + 1,
+        stderr=asyncio.subprocess.DEVNULL, before_launch=before_launch)
 
 
 async def retire(child):
-    if child.returncode is None:
-        try:
-            child.kill()
-        except ProcessLookupError:
-            pass
-    await child.wait()
+    # EOF first. If bounded grace expires, the live owner retires the group;
+    # missing exit evidence is uncertainty, never background permission to send.
+    try:
+        await child.retire(grace=2)
+    except Exception as error:
+        raise InspectionRequired('owned child retirement uncertain') from error
 
 
 async def line(child, limit=LIMIT):
@@ -189,6 +195,8 @@ async def execute(cli, job, authority, signer=None):
             if await child.wait() != 0 or extra:
                 raise Denied('show failed')
             matches(row, p)
+            await retire(child)
+            child = None
             args = ['run', '--job', str(job), '--allow-id', p['id'], '--timeout-ms', '3000']
             token = secrets.token_hex(32)
             if p['mode'] == 'sign-later':
@@ -197,8 +205,11 @@ async def execute(cli, job, authority, signer=None):
             # Canonical stored default-port URLs need explicit ports for CLI input.
             args += [r.replace('127.0.0.1/', '127.0.0.1:80/').replace('[::1]/', '[::1]:80/') for r in p['relays']]
             recheck(authority, p)
-            dispatched = True
-            child = await start(cli, *args)
+            def authorize_launch():
+                nonlocal dispatched
+                recheck(authority, p)
+                dispatched = True
+            child = await start(cli, *args, before_launch=authorize_launch)
             if p['mode'] == 'sign-later':
                 request = await line(child, 131072)
                 expected = {'type': 'sign-request', 'version': 1, 'correlation': token,

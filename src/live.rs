@@ -194,7 +194,8 @@ pub async fn run(args: args::Args) -> Result<bool, Error> {
         .collect::<Result<Vec<_>, _>>()?;
     let cached = store.len();
     let initial_revision = store.revision();
-    let (client, driver) = WebSocketClient::open(store, Capacity::new(8)?, || 0);
+    let (client, driver) =
+        WebSocketClient::open(store, Capacity::new(8)?, crate::clock::unix_seconds);
     let network = tokio::spawn(network);
     let owner = spawn_read(driver);
     let (control_tx, mut control) = tokio::sync::watch::channel(None);
