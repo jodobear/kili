@@ -4,6 +4,7 @@ mod checkpoint;
 mod event;
 mod help;
 mod live;
+mod offline;
 mod publish;
 #[cfg(target_os = "linux")]
 mod schedule;
@@ -227,6 +228,7 @@ async fn main() {
                 2
             }
         }
+        Ok(Some(args::Command::Offline(args))) => offline::execute(args).await,
         Ok(Some(args::Command::Verify { jsonl })) => verify::execute(jsonl).await,
         Ok(Some(args::Command::Request(args))) if args.publish => publish::execute(*args).await,
         Ok(Some(args::Command::Request(args))) => match run(*args).await {

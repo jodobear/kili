@@ -1,8 +1,10 @@
 pub const MAIN: &str = r#"kili <command> [options]
 
 Commands:
-  req       Read verified kind-1 notes from explicit loopback relays.
+  req       Read verified events from explicit loopback relays.
   verify    Verify signed events offline from stdin.
+  id        Convert public npub/note identifiers offline.
+  draft     Prepare an unsigned event from bounded stdin content.
   publish   Send one pre-signed event to explicit loopback destinations.
   serve     Run a scripted loopback relay.
   schedule  Store, inspect, cancel or run a Linux publication job.
@@ -44,12 +46,12 @@ Exit status:
 "#;
 
 const REQ: &str = r#"Usage:
-  kili req [--live] --author HEX --kind 1 --limit N --timeout-ms MS URL [URL ...]
+  kili req [--live] --author HEX --kind KIND --limit N --timeout-ms MS URL [URL ...]
   Add --checkpoint-in FILE and/or --checkpoint-out FILE only with Unix --live.
 
 Inputs and limits:
   All four filter/timeout options required exactly once.
-  HEX: 64 lowercase hex digits. N: 1..=1000. MS: 1..=60000.
+  KIND: decimal 0..=65535. HEX: 64 lowercase hex digits. N: 1..=1000. MS: 1..=60000.
   1 to 8 distinct ws://127.0.0.1:PORT/ or ws://[::1]:PORT/ URLs, PORT 1..=65535.
   No DNS, TLS, credentials, paths, queries, fragments, redirects or implicit relays.
 
@@ -200,6 +202,8 @@ Exit status:
 pub fn command(args: &[String]) -> Option<&'static str> {
     match args {
         [name, flag] if flag == "--help" => match name.as_str() {
+            "id" => Some(ID),
+            "draft" => Some(DRAFT),
             "serve" => Some(SERVE),
             "req" => Some(REQ),
             "verify" => Some(VERIFY),
@@ -210,3 +214,6 @@ pub fn command(args: &[String]) -> Option<&'static str> {
         _ => None,
     }
 }
+
+const ID: &str = "Usage:\n  kili id npub HEX\n  kili id note HEX\n  kili id hex BECH32\n\nOffline public identifiers only, at most 128 bytes. No nsec or keys.\nJSONL value on stdout. Exit 0 success, 2 invalid input, 1 output failure.\nExample:\n  kili id npub 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798\n";
+const DRAFT: &str = "Usage:\n  kili draft --pubkey HEX --created-at SEC --kind N\n\nUnsigned event JSON on stdout, empty tags. Content from UTF-8 stdin, at most65536 bytes.\nExplicit lowercase public key, decimal timestamp and kind0..65535 required.\nNo keys, signature, ID, relay contacts or authorization. Exit0 success,2 invalid,1 output failure.\nExample:\n  printf hello | kili draft --pubkey 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798 --created-at 60 --kind 1\n";

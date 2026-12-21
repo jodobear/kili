@@ -217,7 +217,8 @@ async fn usage_rejected_before_any_contact() {
     for (index, value) in [
         (1, "--unknown"),
         (2, "bad"),
-        (4, "2"),
+        (4, "65536"),
+        (4, "-1"),
         (6, "0"),
         (6, "1001"),
         (6, "1.0"),

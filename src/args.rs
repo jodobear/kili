@@ -2,6 +2,7 @@ use applecider::{Filter, relay::RelayIdentity};
 
 pub enum Command {
     Help(&'static str),
+    Offline(Vec<String>),
     Schedule(Vec<String>),
     Serve(std::path::PathBuf),
     Request(Box<Args>),
@@ -26,6 +27,9 @@ impl Args {
         }
         if let Some(text) = crate::help::command(&args) {
             return Ok(Some(Command::Help(text)));
+        }
+        if matches!(args.first().map(String::as_str), Some("id" | "draft")) {
+            return Ok(Some(Command::Offline(args)));
         }
         if args.first().map(String::as_str) == Some("serve") {
             return match args.as_slice() {
@@ -127,16 +131,20 @@ impl Args {
         {
             return Err("author must be 64 lowercase hex digits");
         }
-        if kind.as_deref() != Some("1") {
-            return Err("--kind 1 required");
+        let kind = kind.ok_or("--kind required")?;
+        if kind.is_empty() || !kind.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("kind must be decimal 0..=65535");
         }
+        let kind = kind
+            .parse::<u16>()
+            .map_err(|_| "kind must be decimal 0..=65535")?;
         let limit = number(&limit.ok_or("--limit required")?, 1000)? as usize;
         Ok(Some(Command::Request(Box::new(Self {
             live,
             publish,
             filter: Filter {
                 authors: Some(vec![author]),
-                kinds: Some(vec![1]),
+                kinds: Some(vec![u64::from(kind)]),
                 limit: Some(limit),
                 ..Default::default()
             },
