@@ -14,6 +14,7 @@ name = "serve_process"
 path = "relay/tests/process.rs"
 
 [dependencies]
+bech32 = "=0.12.0"
 applecider = { git = "https://github.com/jodobear/rustic-applesauce", rev = "c7c09dbf45bb1134721561c35304997513d8cddf" }
 futures = "0.3"
 serde = { version = "1", features = ["derive"] }

@@ -1,0 +1,218 @@
+//! Offline public pointer wire validation. Relay hints grant no network authority.
+use crate::Error;
+use bech32::{Bech32, Hrp, primitives::decode::CheckedHrpstring};
+use nostr::{EventId, PublicKey, RelayUrl};
+use serde_json::{Value, json};
+
+fn key(raw: &str) -> Result<Vec<u8>, Error> {
+    if raw.len() != 64
+        || !raw
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err("expected lowercase public key".into());
+    }
+    let key = PublicKey::from_hex(raw)?;
+    key.xonly()?;
+    Ok(key.as_bytes().to_vec())
+}
+fn kind(raw: &str) -> Result<Vec<u8>, Error> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("expected decimal kind".into());
+    }
+    Ok(u32::from(raw.parse::<u16>()?).to_be_bytes().to_vec())
+}
+fn validate(prefix: &str, bytes: &[u8]) -> Result<Value, Error> {
+    let mut value = serde_json::Map::new();
+    let mut relays = Vec::new();
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        if rest.len() < 2 || rest.len() < 2 + usize::from(rest[1]) {
+            return Err("truncated public pointer".into());
+        }
+        let (tag, size) = (rest[0], usize::from(rest[1]));
+        let data = &rest[2..2 + size];
+        rest = &rest[2 + size..];
+        if tag == 1 {
+            if relays.len() == 8 {
+                return Err("too many relay hints".into());
+            }
+            let hint = std::str::from_utf8(data)?;
+            RelayUrl::parse(hint)?;
+            relays.push(hint.to_owned());
+            continue;
+        }
+        let (name, entry) = match (prefix, tag) {
+            ("nevent", 0) => ("id", json!(EventId::from_slice(data)?.to_hex())),
+            ("nprofile", 0) | ("naddr", 2) | ("nevent", 2) => {
+                let public = PublicKey::from_slice(data)?;
+                public.xonly()?;
+                (
+                    if prefix == "nevent" {
+                        "author"
+                    } else {
+                        "pubkey"
+                    },
+                    json!(public.to_hex()),
+                )
+            }
+            ("naddr", 0) => ("identifier", json!(std::str::from_utf8(data)?)),
+            ("nevent" | "naddr", 3) => {
+                let n = u32::from_be_bytes(data.try_into().map_err(|_| "kind must be four bytes")?);
+                if n > 65535 {
+                    return Err("kind out of range".into());
+                }
+                ("kind", json!(n))
+            }
+            _ => return Err("unsupported public pointer field".into()),
+        };
+        if value.insert(name.into(), entry).is_some() {
+            return Err("duplicate public pointer field".into());
+        }
+    }
+    let required: &[&str] = match prefix {
+        "nevent" => &["id"],
+        "nprofile" => &["pubkey"],
+        "naddr" => &["identifier", "pubkey", "kind"],
+        _ => return Err("public pointers only".into()),
+    };
+    if required.iter().any(|k| !value.contains_key(*k)) {
+        return Err("missing public pointer field".into());
+    }
+    value.insert("relays".into(), json!(relays));
+    Ok(Value::Object(value))
+}
+fn inspect(code: &str) -> Result<Value, Error> {
+    if code.len() > 1024 || code.bytes().any(|b| b.is_ascii_uppercase()) {
+        return Err("noncanonical or oversized public pointer".into());
+    }
+    let checked = CheckedHrpstring::new::<Bech32>(code)?;
+    let prefix = checked.hrp().to_string();
+    if !matches!(prefix.as_str(), "nevent" | "nprofile" | "naddr") {
+        return Err("public pointers only".into());
+    }
+    let bytes: Vec<_> = checked.byte_iter().collect();
+    if bech32::encode::<Bech32>(checked.hrp(), &bytes)? != code {
+        return Err("noncanonical pointer padding".into());
+    }
+    Ok(json!({"type":"identifier", "format":prefix, "value":validate(&prefix, &bytes)?}))
+}
+pub(super) fn execute(args: &[String]) -> Result<Value, Error> {
+    if let [verb, code] = args
+        && verb == "inspect"
+    {
+        return inspect(code);
+    }
+    let [prefix, identity, options @ ..] = args else {
+        return Err("expected public pointer and identity".into());
+    };
+    if identity.len() > 1024 || options.len() > 20 {
+        return Err("public pointer arguments exceed bounds".into());
+    }
+    let mut fields = match prefix.as_str() {
+        "nevent" => vec![(0, EventId::from_hex(identity)?.as_bytes().to_vec())],
+        "nprofile" => vec![(0, key(identity)?)],
+        "naddr" => vec![(0, identity.as_bytes().to_vec())],
+        _ => return Err("expected nevent, nprofile, naddr or inspect".into()),
+    };
+    for pair in options.chunks(2) {
+        let [option, raw] = pair else {
+            return Err("missing pointer option value".into());
+        };
+        fields.push(match option.as_str() {
+            "--relay" => (1, raw.as_bytes().to_vec()),
+            "--author" if prefix != "nprofile" => (2, key(raw)?),
+            "--kind" if prefix != "nprofile" => (3, kind(raw)?),
+            _ => return Err("invalid pointer option".into()),
+        });
+    }
+    // Canonical field order; preserve relay order and reject singleton duplicates.
+    fields.sort_by_key(|(tag, _)| *tag);
+    let mut bytes = Vec::new();
+    for (tag, data) in fields {
+        bytes.push(tag);
+        bytes.push(u8::try_from(data.len()).map_err(|_| "pointer field exceeds 255 bytes")?);
+        bytes.extend(data);
+    }
+    validate(prefix, &bytes)?;
+    let code = bech32::encode::<Bech32>(Hrp::parse(prefix)?, &bytes)?;
+    if code.len() > 1024 {
+        return Err("public pointer exceeds 1024 bytes".into());
+    }
+    Ok(json!({"type":"identifier", "format":prefix, "value":code}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn args(values: &[&str]) -> Vec<String> {
+        values.iter().map(|v| (*v).into()).collect()
+    }
+    #[test]
+    fn reference_pointer_fields_and_order() {
+        let vectors: Value =
+            serde_json::from_str(include_str!("../fixtures/public-pointers.json")).unwrap();
+        for row in vectors["good"].as_array().unwrap() {
+            let got = inspect(row["code"].as_str().unwrap()).unwrap();
+            assert_eq!(got["format"], row["decoded"]["type"]);
+            assert_eq!(got["value"], row["decoded"]["data"]);
+        }
+        for row in vectors["bad"].as_array().unwrap() {
+            assert!(inspect(row.as_str().unwrap()).is_err(), "{row}");
+        }
+    }
+    #[test]
+    fn pointer_boundaries_and_parser_refusals() {
+        let key = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+        let mut a = args(&[
+            "naddr",
+            &"é".repeat(127),
+            "--author",
+            key,
+            "--kind",
+            "30023",
+        ]);
+        assert!(execute(&a).is_ok());
+        a[1].push('a');
+        assert!(execute(&a).is_ok());
+        a[1].push('a');
+        assert!(execute(&a).is_err());
+        assert!(execute(&args(&["naddr", "", "--author", key, "--kind", "30023"])).is_ok());
+        for values in [
+            vec!["naddr", "x"],
+            vec!["nevent", key, "--kind", "65536"],
+            vec!["nevent", key, "--author", key, "--author", key],
+            vec!["nprofile", key, "--kind", "1"],
+            vec!["nevent", key, "--relay"],
+        ] {
+            assert!(execute(&args(&values)).is_err());
+        }
+        let mut hints = args(&["nprofile", key]);
+        for _ in 0..8 {
+            hints.extend(args(&["--relay", "wss://example.test/"]));
+        }
+        assert!(execute(&hints).is_ok());
+        hints.extend(args(&["--relay", "wss://example.test/"]));
+        assert!(execute(&hints).is_err());
+        assert!(validate("naddr", &[0, 1, 255]).is_err());
+        assert!(validate("nevent", &[3, 4, 0, 1, 0, 0]).is_err());
+        assert!(execute(&args(&["nprofile", &"f".repeat(64)])).is_err());
+        assert!(execute(&args(&["nevent", key, "--relay", "not a url"])).is_err());
+        assert!(inspect(&"n".repeat(1025)).is_err());
+        let code = execute(&args(&["nevent", key])).unwrap()["value"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            inspect(&code).unwrap()["value"],
+            json!({"id":key,"relays":[]})
+        );
+        assert!(inspect(&code.to_uppercase()).is_err());
+        let bad = bech32::encode::<bech32::Bech32m>(
+            Hrp::parse("nevent").unwrap(),
+            &[0, 32].into_iter().chain([0; 32]).collect::<Vec<_>>(),
+        )
+        .unwrap();
+        assert!(inspect(&bad).is_err());
+    }
+}

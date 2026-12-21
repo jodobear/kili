@@ -36,3 +36,27 @@ two-second budget; missing cleanup evidence requires inspection, never retry.
 Kili owns cryptographic verification. The host reloads policy before signing
 and before releasing a response. See [host contract](schedule-host.md).
 No retry follows an uncertain send or a consumed job.
+
+## Public pointers
+
+`id nevent ID [--author HEX] [--kind N] [--relay URL ...]` encodes an event
+pointer. Author and kind are optional, explicit inputs; neither is inferred from
+an event ID. `id nprofile PUBKEY [--relay URL ...]` encodes a profile pointer.
+`id naddr IDENTIFIER --author HEX --kind N [--relay URL ...]` encodes an address.
+The identifier may be empty. Keys must be valid lowercase public keys; kinds
+are decimal 0..=65535.
+
+`id inspect CODE` accepts canonical lowercase nevent, nprofile and naddr.
+The identifier JSONL envelope stays the same. Encoders return a string `value`;
+inspection returns an object `value` with ordered `relays`, plus `id` and optional
+`author`/`kind`, `pubkey`, or `identifier`/`pubkey`/`kind`, respectively.
+Inspection preserves valid TLV order differences without requiring encoder order.
+Unknown fields, duplicate identity fields, malformed lengths, invalid UTF-8,
+keys, padding or checksums are refused. Secret forms are never accepted.
+
+Pointers have a 1024-byte encoded limit and at most 8 relay hints. Each TLV field,
+including the address identifier, has a 255-byte UTF-8 wire limit. Hints must parse
+as relay URLs. They remain untrusted data; these commands never open a connection
+or grant permission to contact a relay. Existing npub/note/hex behavior and its
+128-byte limit remain. Invalid input exits 2 with empty stdout; output failure
+exits 1. Diagnostics go to stderr.
