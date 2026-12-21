@@ -1,7 +1,7 @@
 //! Offline public pointer wire validation. Relay hints grant no network authority.
 use crate::Error;
 use bech32::{Bech32, Hrp, primitives::decode::CheckedHrpstring};
-use nostr::prelude::{EventId, PublicKey, RelayUrl};
+use nostr::prelude::{EventId, PublicKey};
 use serde_json::{Value, json};
 
 fn key(raw: &str) -> Result<Vec<u8>, Error> {
@@ -38,7 +38,7 @@ fn validate(prefix: &str, bytes: &[u8]) -> Result<Value, Error> {
                 return Err("too many relay hints".into());
             }
             let hint = std::str::from_utf8(data)?;
-            RelayUrl::parse(hint)?;
+            applecider::relay::RelayIdentity::try_new(hint)?;
             relays.push(hint.to_owned());
             continue;
         }
@@ -248,6 +248,25 @@ mod tests {
             json!({"id":key,"relays":[]})
         );
         assert!(inspect(&code.to_uppercase()).is_err());
+        // Use the established checksum iterator to isolate nonzero padding,
+        // not a corrupted checksum. Production encoding remains unchanged.
+        use bech32::primitives::iter::{ByteIterExt, Fe32IterExt};
+        let checked = CheckedHrpstring::new::<Bech32>(&code).unwrap();
+        let payload: Vec<_> = checked.byte_iter().collect();
+        let mut words: Vec<_> = payload.iter().copied().bytes_to_fes().collect();
+        let last = words.last_mut().unwrap();
+        *last = bech32::Fe32::try_from(last.to_u8() | 1).unwrap();
+        let malformed: String = words
+            .into_iter()
+            .with_checksum::<Bech32>(&checked.hrp())
+            .chars()
+            .collect();
+        assert!(
+            CheckedHrpstring::new::<Bech32>(&malformed).is_ok(),
+            "valid checksum witness"
+        );
+        assert!(inspect(&malformed).is_err(), "nonzero padding accepted");
+
         let bad = bech32::encode::<bech32::Bech32m>(
             Hrp::parse("nevent").unwrap(),
             &[0, 32].into_iter().chain([0; 32]).collect::<Vec<_>>(),

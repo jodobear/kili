@@ -55,8 +55,9 @@ Unknown fields, duplicate identity fields, malformed lengths, invalid UTF-8,
 keys, padding or checksums are refused. Secret forms are never accepted.
 
 Pointers have a 1023-byte encoded limit and at most 8 relay hints. Each TLV field,
-including the address identifier, has a 255-byte UTF-8 wire limit. Hints must parse
-as relay URLs. They remain untrusted data; these commands never open a connection
+including the address identifier, has a 255-byte UTF-8 wire limit. Hints must pass strict relay-identity validation, including rejection of raw
+whitespace, controls, fragments and userinfo. Valid original hint spelling stays
+unchanged. Hints remain untrusted data; these commands never open a connection
 or grant permission to contact a relay. Existing npub/note/hex behavior and its
 128-byte limit remain. Invalid input exits 2 with empty stdout; output failure
 exits 1. Diagnostics go to stderr.

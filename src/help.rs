@@ -225,8 +225,10 @@ const ID: &str = r#"Usage:
   kili id inspect CODE
 
 Inputs and limits:
-  Offline public identifiers only, at most 128 bytes. No nsec or secret keys.
-  Hex input accepts either case. Decoding requires canonical lowercase npub/note.
+  Legacy npub/note/hex: at most 128 bytes. No nsec or secret keys.
+  Hex input accepts either case for legacy npub/note encoding.
+  Decoding requires canonical lowercase npub/note. Pointer public keys, including
+  --author, require lowercase hex.
   Public pointers: 1023 encoded bytes, 8 relay hints, 255 bytes per TLV field.
   Kinds 0..=65535. Inspection preserves TLV field values in any valid order.
   Relay hints are data only, never contact permission. No network operations.

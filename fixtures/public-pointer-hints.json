@@ -1,0 +1,39 @@
+{
+  "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+  "bad": [
+    {
+      "code": "nprofile1qyv8wumn8ghj7un9d3shjtn90psk6urvv5hjxctzvvqzq7d7vel0nh9m4326qc54e6rskpczn07dktww9rv4nu5ptvt0s9ucm352cm",
+      "hint": "wss://relay.example/#abc"
+    },
+    {
+      "code": "nprofile1qyvhwumn8ghj7atnv4eyqun9d3shjtn90psk6urvv5hsqgrehen8a7wuhwk9tgrzjh8gwzc8q2dlekedec5djk0js9d3d7qhnqhzphvp",
+      "hint": "wss://user@relay.example/"
+    },
+    {
+      "code": "nprofile1qythwumn8ghj7un9d3shjtn90psk6urvv5hkzznzqqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqz8qse2",
+      "hint": "wss://relay.example/a\nb"
+    },
+    {
+      "code": "nprofile1qythwumn8ghj7un9d3shjtn90psk6urvv5hkzztzqqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xq3cttdr",
+      "hint": "wss://relay.example/a\tb"
+    },
+    {
+      "code": "nprofile1qythwumn8ghj7un9d3shjtn90psk6urvv5hkzgrzqqs8n0nx0muaewav2ksx99wwsu9swq5mlndjmn3gm9vl9q2mzmup0xqy7racp",
+      "hint": "wss://relay.example/a b"
+    },
+    {
+      "code": "nprofile1qyvhwumn8ghj7un9d3shjtn90psk6urvv5hkrc5q4e3qqgrehen8a7wuhwk9tgrzjh8gwzc8q2dlekedec5djk0js9d3d7qhnq2deajg",
+      "hint": "wss://relay.example/a‮b"
+    }
+  ],
+  "good": [
+    {
+      "code": "nprofile1qyvhwumn8ghj7un9d3shjtn90psk6urvv5hkzffjxp3qqgrehen8a7wuhwk9tgrzjh8gwzc8q2dlekedec5djk0js9d3d7qhnqxwdk8q",
+      "hint": "wss://relay.example/a%20b"
+    },
+    {
+      "code": "nprofile1qyj8wumn8ghj75j9f3q4jtn90psk6urvv5argdpn9acxzarg8acn6cf9xgcxyqpq0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vq2fgd03",
+      "hint": "wss://RELAY.example:443/path?q=a%20b"
+    }
+  ]
+}
