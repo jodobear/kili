@@ -51,36 +51,35 @@ async def delayed_signer_revocation(root, peers):
     draft = {k: event[k] for k in ('pubkey', 'created_at', 'kind', 'tags', 'content')}
     peers.EVENT = event
     peer = peers.Peer([])
-    job, policy, marker = root / 'revoked-job', root / 'revoked.policy', root / 'signer-invoked'
-    authority = dict(version=1, allow=True, mode='sign-later', id=event['id'],
-        pubkey=event['pubkey'], draft=draft, due=0, expires=2**64-1,
-        relays=[peer.url], not_before=0, not_after=2**64-1)
-    created = subprocess.run([CLI, 'schedule', 'create', '--mode', 'sign-later',
-        '--job', str(job), '--due', '0', '--expires', str(2**64-1), peer.url],
-        input=compact(draft), capture_output=True, timeout=5)
-    if created.returncode:
-        peer.close()
-        raise AssertionError(created.stderr)
-    policy.write_bytes(compact(authority))
-    policy.chmod(0o600)
-    signer = adapter.ExternalSigner([sys.executable, str(Path(__file__).resolve()),
-        '--fixture-worker', '21800', str(marker)], env=dict(os.environ))
-    entered, release = asyncio.Event(), asyncio.Event()
-    original = asyncio.create_subprocess_exec
-    owned, signed = [], []
-    async def delayed(*args, **kwargs):
-        child = await original(*args, **kwargs)
-        if '--fixture-worker' in args:
-            owned.append(child)
-            entered.set()
-            await release.wait()
-        return child
-    async def callback(request):
-        result = await signer(request)
-        signed.append(result)
-        return result
-    pending = None
     try:
+        job, policy, marker = root / 'revoked-job', root / 'revoked.policy', root / 'signer-invoked'
+        authority = dict(version=1, allow=True, mode='sign-later', id=event['id'],
+            pubkey=event['pubkey'], draft=draft, due=0, expires=2**64-1,
+            relays=[peer.url], not_before=0, not_after=2**64-1)
+        created = subprocess.run([CLI, 'schedule', 'create', '--mode', 'sign-later',
+            '--job', str(job), '--due', '0', '--expires', str(2**64-1), peer.url],
+            input=compact(draft), capture_output=True, timeout=5)
+        if created.returncode:
+            raise AssertionError(created.stderr)
+        policy.write_bytes(compact(authority))
+        policy.chmod(0o600)
+        signer = adapter.ExternalSigner([sys.executable, str(Path(__file__).resolve()),
+            '--fixture-worker', '21800', str(marker)], env=dict(os.environ))
+        entered, release = asyncio.Event(), asyncio.Event()
+        original = asyncio.create_subprocess_exec
+        owned, signed = [], []
+        async def delayed(*args, **kwargs):
+            child = await original(*args, **kwargs)
+            if '--fixture-worker' in args:
+                owned.append(child)
+                entered.set()
+                await release.wait()
+            return child
+        async def callback(request):
+            result = await signer(request)
+            signed.append(result)
+            return result
+        pending = None
         with patch.object(asyncio, 'create_subprocess_exec', delayed):
             pending = asyncio.create_task(host.execute(CLI, job, policy, callback))
             try:
@@ -126,6 +125,8 @@ async def delayed_signer_revocation(root, peers):
             raise AssertionError('revocation/replay changed state or delivered')
     finally:
         peer.close()
+    if peer.contacts or peer.events:
+        raise AssertionError('delivery observed after peer retirement')
 
 
 async def main():
