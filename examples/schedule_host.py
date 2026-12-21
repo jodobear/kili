@@ -113,10 +113,10 @@ _owned = importlib.util.module_from_spec(_owned_spec)
 _owned_spec.loader.exec_module(_owned)
 
 
-async def start(cli, *args):
+async def start(cli, *args, before_launch=None):
     return await _owned.OwnedProcess.open(
         [str(cli), 'schedule', *args], limit=LIMIT + 1,
-        stderr=asyncio.subprocess.DEVNULL)
+        stderr=asyncio.subprocess.DEVNULL, before_launch=before_launch)
 
 
 async def retire(child):
@@ -205,8 +205,11 @@ async def execute(cli, job, authority, signer=None):
             # Canonical stored default-port URLs need explicit ports for CLI input.
             args += [r.replace('127.0.0.1/', '127.0.0.1:80/').replace('[::1]/', '[::1]:80/') for r in p['relays']]
             recheck(authority, p)
-            dispatched = True
-            child = await start(cli, *args)
+            def authorize_launch():
+                nonlocal dispatched
+                recheck(authority, p)
+                dispatched = True
+            child = await start(cli, *args, before_launch=authorize_launch)
             if p['mode'] == 'sign-later':
                 request = await line(child, 131072)
                 expected = {'type': 'sign-request', 'version': 1, 'correlation': token,

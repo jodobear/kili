@@ -83,7 +83,7 @@ async def main():
         if child.returncode != 0 or child.process.returncode is None:
             raise AssertionError('canceled drain abandoned session')
         marker = base / 'live'
-        helper.write_text('#!' + sys.executable + '\nimport os,time\nopen(' + repr(str(marker)) + ',"w").write(open("/proc/self/stat").read())\ntime.sleep(20)\n')
+        helper.write_text('#!' + sys.executable + '\nimport os,time\nwith open(' + repr(str(marker)+'.tmp') + ',"w") as stream: stream.write(open("/proc/self/stat").read())\nos.replace(' + repr(str(marker)+'.tmp') + ',' + repr(str(marker)) + ')\ntime.sleep(20)\n')
         child = await host.start(helper)
         deadline = time.monotonic() + 3
         while not marker.exists():

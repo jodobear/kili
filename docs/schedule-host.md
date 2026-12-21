@@ -90,3 +90,8 @@ Cleanup or creation uncertainty requires inspection, never retry. Peer errors re
 visible during teardown. Positive checks require exact contact/delivery counts
 and destination order. Injected post-dispatch I/O, timeout and terminal failures
 must report inspection-required and cannot cause a restart to resend.
+
+The host reloads authority synchronously at supervisor launch authorization,
+after process creation completes and before releasing its `G` launch byte.
+Revocation or expiry during delayed creation leaves a pre-signed job scheduled
+and prevents relay contact. This is a launch cutoff, not continuous revocation.

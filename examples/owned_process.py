@@ -30,7 +30,7 @@ class OwnedProcess:
         self.retirement = None
 
     @classmethod
-    async def open(cls, argv, *, env=None, limit=131073, stderr=asyncio.subprocess.PIPE):
+    async def open(cls, argv, *, env=None, limit=131073, stderr=asyncio.subprocess.PIPE, before_launch=None):
         control, inherited = socket.socketpair()
         control.setblocking(False)
         creation = asyncio.create_task(asyncio.create_subprocess_exec(
@@ -43,6 +43,8 @@ class OwnedProcess:
             process = await asyncio.shield(creation)
             owned = cls(process, control)
             # No await between acquiring the handle, authorizing launch and return.
+            if before_launch is not None:
+                before_launch()
             control.send(b'G')
             return owned
         except BaseException:

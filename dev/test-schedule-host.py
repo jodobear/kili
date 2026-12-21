@@ -393,6 +393,8 @@ if __name__ == '__main__':
     subprocess.run([sys.executable, '-B', str(ROOT / 'dev/test-schedule-cleanup.py')],
                    check=True, timeout=10)
     for flags in (['-B'], ['-O', '-B']):
+        subprocess.run([sys.executable, *flags, str(ROOT / 'dev/test-host-launch.py')],
+                       check=True, timeout=30)
         subprocess.run([sys.executable, *flags, str(ROOT / 'dev/test-host-retirement.py')],
                        check=True, timeout=15)
         subprocess.run([sys.executable, *flags, str(ROOT / 'dev/test-external-signer.py')],
