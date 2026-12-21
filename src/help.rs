@@ -3,7 +3,7 @@ pub const MAIN: &str = r#"kili <command> [options]
 Commands:
   req       Read verified events from explicit loopback relays.
   verify    Verify signed events offline from stdin.
-  id        Convert public npub/note identifiers offline.
+  id        Convert and inspect public identifiers offline.
   draft     Prepare an unsigned event from bounded stdin content.
   publish   Send one pre-signed event to explicit loopback destinations.
   serve     Run a scripted loopback relay.
@@ -231,7 +231,7 @@ Inputs and limits:
   Kinds 0..=65535. Inspection preserves TLV field values in any valid order.
   Relay hints are data only, never contact permission. No network operations.
   inspect emits a structured value; encoders emit a string value.
-  JSONL {"type":"identifier","format":"npub|note|hex","value":"..."} on stdout.
+  JSONL {"type":"identifier","format":"npub|note|hex|nevent|nprofile|naddr","value":"..."} on stdout.
 
 Examples:
   kili id npub 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798
