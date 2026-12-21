@@ -88,6 +88,7 @@ class ExternalSigner:
                 await child.stdin.drain()
                 child.stdin.close()
                 stdout, _ = await asyncio.gather(*tasks)
+                event = exact_event(stdout, request)
                 status = bytearray()
                 while not status.endswith(b'\n'):
                     part = await asyncio.get_running_loop().sock_recv(control, 32 - len(status))
@@ -96,30 +97,44 @@ class ExternalSigner:
                     status.extend(part)
                 if status != b'0\n':
                     raise ValueError('external signer failed status ' + repr(status))
-                return exact_event(stdout, request)
+                return event
         finally:
-            # Shield acquisition so cancellation cannot lose a newly spawned handle.
-            # EOF asks the live supervisor to retire its own group. No numeric
-            # process/group signal is ever sent by this parent, even after reap.
-            control.close()
-            if child is None and creation is not None:
+            async def retire():
+                nonlocal child
+                # Shield acquisition so cancellation cannot lose a newly spawned handle.
+                # EOF asks the live supervisor to retire its own group. No numeric
+                # process/group signal is ever sent by this parent, even after reap.
+                control.close()
+                if child is None and creation is not None:
+                    try:
+                        child = await asyncio.wait_for(asyncio.shield(creation), 2)
+                    except TimeoutError:
+                        creation.cancel()
+                        await asyncio.gather(creation, return_exceptions=True)
+                        raise RuntimeError('signer creation cleanup uncertain')
+                worker_control.close()
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                if tasks:
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                if child is not None:
+                    child.stdin.close()
+                    async def discard(stream):
+                        while await stream.read(4096):
+                            pass
+                    # Drain after overflow as well. wait() alone can hang on paused pipes.
+                    await asyncio.wait_for(asyncio.gather(
+                        discard(child.stdout), discard(child.stderr), child.wait()), 2)
+            cleanup = asyncio.create_task(retire())
+            cancelled = None
+            while True:
                 try:
-                    child = await asyncio.wait_for(asyncio.shield(creation), 2)
-                except TimeoutError:
-                    creation.cancel()
-                    await asyncio.gather(creation, return_exceptions=True)
-                    raise RuntimeError('signer creation cleanup uncertain')
-            worker_control.close()
-            for task in tasks:
-                if not task.done():
-                    task.cancel()
-            if tasks:
-                await asyncio.gather(*tasks, return_exceptions=True)
-            if child is not None:
-                child.stdin.close()
-                async def discard(stream):
-                    while await stream.read(4096):
-                        pass
-                # Drain after overflow as well. wait() alone can hang on paused pipes.
-                await asyncio.wait_for(asyncio.gather(
-                    discard(child.stdout), discard(child.stderr), child.wait()), 2)
+                    await asyncio.shield(cleanup)
+                    break
+                except asyncio.CancelledError as error:
+                    if cleanup.done():
+                        cleanup.result()
+                    cancelled = error
+            if cancelled is not None:
+                raise cancelled

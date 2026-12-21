@@ -117,6 +117,105 @@ async def main():
             raise AssertionError('overflow accepted')
         if time.monotonic() - began > 3:
             raise AssertionError('pipe cleanup exceeded bound')
+    # Closed-stdio signer remains alive. Bad output is ValueError, not timeout;
+    # valid output cannot succeed until the real signer exit status arrives.
+    import tempfile
+    import time
+    with tempfile.TemporaryDirectory(dir=ROOT.parent) as directory:
+        for label, output, error in [('invalid', 'bad JSON', ValueError),
+                                     ('valid', json.dumps(event), TimeoutError)]:
+            marker = Path(directory) / label
+            code = ('import sys,os,time;sys.stdin.read();'
+                    + 'open(' + repr(str(marker)) + ',"w").write(open("/proc/self/stat").read());'
+                    + 'print(' + repr(output) + ',flush=True);os.close(1);os.close(2);time.sleep(10)')
+            try:
+                await callback(code, .5)(request)
+            except error:
+                pass
+            else:
+                raise AssertionError('closed stdio accepted or misclassified')
+            if not marker.exists():
+                raise AssertionError('closed-stdio child did not reach barrier')
+            identity = marker.read_text()
+            pid = identity.split(' ', 1)[0]
+            old_start = identity.rsplit(')', 1)[1].split()[19]
+            end = time.monotonic() + 2
+            while True:
+                try:
+                    current = Path('/proc/' + pid + '/stat').read_text().rsplit(')', 1)[1].split()
+                except FileNotFoundError:
+                    break
+                if current[19] != old_start or current[0] == 'Z':
+                    break
+                if time.monotonic() >= end:
+                    raise AssertionError('owned closed-stdio child still live')
+                await asyncio.sleep(.01)
+    # Status send fails while its control peer remains open. The worker main
+    # path must retire its live group, including a child holding stdio closed.
+    with tempfile.TemporaryDirectory(dir=ROOT.parent) as directory:
+        marker = Path(directory) / 'status-race'
+        code = ('import os,sys,time\nr,w=os.pipe()\npid=os.fork()\n'
+                'if pid==0:\n '
+                + 'open(' + repr(str(marker)) + ',"w").write(open("/proc/self/stat").read())\n'
+                ' os.write(w,b"1")\n os.close(1)\n os.close(2)\n time.sleep(10)\n'
+                'else:\n os.read(r,1)\n print(' + repr(json.dumps(event)) + ',flush=True)\n')
+        original = asyncio.create_subprocess_exec
+        async def failed_status(*args, **kwargs):
+            script = ('import sys,socket;sys.path.insert(0,' + repr(str(ROOT / 'examples'))
+                      + ');import external_signer_worker as worker;'
+                      + 'socket.socket.sendall=lambda *a: (_ for _ in ()).throw(BrokenPipeError());worker.main()')
+            return await original(args[0], '-c', script, *args[2:], **kwargs)
+        asyncio.create_subprocess_exec = failed_status
+        try:
+            try:
+                await callback(code)(request)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError('failed supervisor status accepted')
+        finally:
+            asyncio.create_subprocess_exec = original
+        identity = marker.read_text()
+        pid = identity.split(' ',1)[0]
+        start = identity.rsplit(')',1)[1].split()[19]
+        end = time.monotonic()+2
+        while True:
+            try:
+                current=Path('/proc/'+pid+'/stat').read_text().rsplit(')',1)[1].split()
+            except FileNotFoundError:
+                break
+            if current[19] != start or current[0]=='Z':
+                break
+            if time.monotonic()>=end:
+                raise AssertionError('status race left owned child live')
+            await asyncio.sleep(.01)
+    # Cancel again while retirement waits for its recovered spawn handle.
+    original = asyncio.create_subprocess_exec
+    entered, release = asyncio.Event(), asyncio.Event()
+    spawned = []
+    async def held(*args, **kwargs):
+        child = await original(*args, **kwargs)
+        spawned.append(child)
+        entered.set()
+        await release.wait()
+        return child
+    asyncio.create_subprocess_exec = held
+    pending = asyncio.create_task(callback('import time;time.sleep(10)')(request))
+    try:
+        await entered.wait()
+        pending.cancel()
+        await asyncio.sleep(.02)
+        pending.cancel()
+        release.set()
+        try:
+            await pending
+        except asyncio.CancelledError:
+            pass
+        if any(child.returncode is None for child in spawned):
+            raise AssertionError('cleanup cancellation abandoned child')
+    finally:
+        release.set()
+        asyncio.create_subprocess_exec = original
     slow = asyncio.create_task(callback('import time;time.sleep(10)')(request))
     sibling = asyncio.create_task(callback(emit)(request))
     await asyncio.sleep(.05)
@@ -129,7 +228,7 @@ async def main():
         raise AssertionError('cancellation lost')
     if await sibling != event:
         raise AssertionError('sibling disturbed')
-    print('17 external adapter controls passed; synthetic output, no real signing')
+    print('21 external adapter controls passed; synthetic output, no real signing')
 
 
 if __name__ == '__main__':

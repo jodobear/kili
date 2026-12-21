@@ -21,17 +21,29 @@ def main():
         finally:
             os.killpg(os.getpgrp(), signal.SIGKILL)
 
-    threading.Thread(target=retire_on_close, daemon=True).start()
+    threading.Thread(target=retire_on_close, daemon=False).start()
     try:
-        child = subprocess.Popen(sys.argv[2:])
-        code = child.wait()
-    except Exception:
-        code = 127
-    control.sendall((str(code) + '\n').encode())
-    os.close(1)
-    os.close(2)
-    # Remain the live group owner until the caller closes its private control.
-    threading.Event().wait()
+        try:
+            child = subprocess.Popen(sys.argv[2:])
+            # Only the signer owns stdio after launch. Its closed pipes must be
+            # observable even when it stays alive awaiting cancellation.
+            os.close(0)
+            os.close(1)
+            os.close(2)
+            code = child.wait()
+        except Exception:
+            code = 127
+        control.sendall((str(code) + '\n').encode())
+        for fd in (0, 1, 2):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        threading.Event().wait()
+    finally:
+        # Includes failed status writes and closed-stdio races. Main never exits
+        # leaving its watcher or descendants to race a reused numeric identity.
+        os.killpg(os.getpgrp(), signal.SIGKILL)
 
 
 if __name__ == '__main__':
