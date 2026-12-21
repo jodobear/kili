@@ -58,6 +58,9 @@ class ExternalSigner:
         self.timeout = timeout
 
     async def __call__(self, request):
+        raw = json.dumps(request['draft'], ensure_ascii=False, separators=(',', ':')).encode() + b'\n'
+        if len(raw) > LIMIT:
+            raise ValueError('signer input exceeds limit')
         child = None
         tasks = []
         try:
@@ -74,9 +77,6 @@ class ExternalSigner:
                             raise ValueError('signer output exceeds limit')
                 tasks = [asyncio.create_task(bounded(child.stdout)),
                          asyncio.create_task(bounded(child.stderr))]
-                raw = json.dumps(request['draft']).encode() + b'\n'
-                if len(raw) > LIMIT:
-                    raise ValueError('signer input exceeds limit')
                 child.stdin.write(raw)
                 await child.stdin.drain()
                 child.stdin.close()

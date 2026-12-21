@@ -219,7 +219,8 @@ async def execute(cli, job, authority, signer=None):
                 recheck(authority, p)
                 event = await signer(request)
                 reply = json.dumps({'type': 'sign-response', 'version': 1,
-                    'correlation': token, 'status': 'signed', 'event': event}).encode() + b'\n'
+                    'correlation': token, 'status': 'signed', 'event': event},
+                    ensure_ascii=False, separators=(',', ':')).encode() + b'\n'
                 if len(reply) > 131072:
                     raise Denied('response too large')
                 recheck(authority, p)

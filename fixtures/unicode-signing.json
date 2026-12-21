@@ -1,0 +1,24 @@
+[
+  {
+    "repeat": 21800,
+    "event": {
+      "created_at": 60,
+      "id": "d18738db9e71d396e6609e388bca8691fb2919ee0aacc10f969e95662eb5cf37",
+      "kind": 1,
+      "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+      "sig": "f02b0291af2eed695655a5ab6abb161e88d8655892bbf29d7b3e14676c73ff34b90300fa9a8308408fe0266d3e0407683f73e8063ca265674b811bd734c9eb8e",
+      "tags": []
+    }
+  },
+  {
+    "repeat": 22000,
+    "event": {
+      "created_at": 60,
+      "id": "c8c2987d961e5a131c4fd83bec5b79b45a2fad8bf70068537d2f7f47896bbc33",
+      "kind": 1,
+      "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+      "sig": "2c2c5a8d4c1e55513a28c4540fbf70b12bed858701f3670bda2a0c638d72c7ff3411d4323ebc6215b3b59b1d3d475c986271e42f62d6e9521918014925033826",
+      "tags": []
+    }
+  }
+]

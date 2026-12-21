@@ -95,3 +95,10 @@ The host reloads authority synchronously at supervisor launch authorization,
 after process creation completes and before releasing its `G` launch byte.
 Revocation or expiry during delayed creation leaves a pre-signed job scheduled
 and prevents relay contact. This is a launch cutoff, not continuous revocation.
+
+Signer requests and host responses use compact UTF-8 JSON. The 131072-byte
+limit counts encoded bytes, without expanding Unicode into ASCII escapes.
+The adapter rejects an oversized request before starting any external process.
+The independently supplied policy file remains limited to 65536 bytes. Raw draft
+content and the final encoded EVENT have separate limits; escaping, tags and
+other signed fields count toward the encoded EVENT ceiling.

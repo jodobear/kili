@@ -399,4 +399,6 @@ if __name__ == '__main__':
                        check=True, timeout=15)
         subprocess.run([sys.executable, *flags, str(ROOT / 'dev/test-external-signer.py')],
                        check=True, timeout=15)
+    subprocess.run([sys.executable, '-B', str(ROOT / 'dev/test-unicode-signing.py')],
+                   check=True, timeout=30)
     unittest.main()
