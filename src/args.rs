@@ -53,7 +53,7 @@ impl Args {
         }
         let publish = args.first().map(String::as_str) == Some("publish");
         if !publish && args.first().map(String::as_str) != Some("req") {
-            return Err("expected req, publish, verify, schedule or serve; use --help");
+            return Err("expected req, publish, verify, schedule, serve, id or draft; use --help");
         }
         let (mut author, mut kind, mut limit, mut timeout) = (None, None, None, None);
         let (mut checkpoint_in, mut checkpoint_out) = (None, None);

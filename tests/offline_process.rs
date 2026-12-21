@@ -214,3 +214,137 @@ fn draft_utf8_error_never_discloses_input_and_byte_limit_is_exact() {
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
 }
+
+#[tokio::test]
+async fn modern_and_far_future_metadata_on_finite_and_live_paths() {
+    use futures::{SinkExt, StreamExt};
+    use nostr::prelude::*;
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+        net::TcpListener,
+        time::{Duration, timeout},
+    };
+    use tokio_tungstenite::{accept_async, tungstenite::Message};
+    let keys = Keys::new(SecretKey::from_hex(&format!("{:064x}", 1)).unwrap());
+    let signed = |created| {
+        serde_json::to_value(
+            EventBuilder::new(Kind::Metadata, "{\"name\":\"clock\"}")
+                .custom_created_at(Timestamp::from_secs(created))
+                .finalize(&keys)
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let modern = signed(1700000000);
+    let future = signed(u64::MAX);
+    for live in [false, true] {
+        for variant in 0..3 {
+            let offered = match variant {
+                0 => vec![modern.clone()],
+                1 => vec![future.clone()],
+                _ => vec![modern.clone(), future.clone()],
+            };
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("ws://{}/", listener.local_addr().unwrap());
+            let peer = tokio::spawn(async move {
+                let (socket, _) = listener.accept().await.unwrap();
+                let mut ws = accept_async(socket).await.unwrap();
+                let req: Value =
+                    serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap())
+                        .unwrap();
+                assert_eq!(
+                    req[2],
+                    json!({"authors":[crate::AUTHOR],"kinds":[0],"limit":1})
+                );
+                for event in offered {
+                    ws.send(Message::text(json!(["EVENT", req[1], event]).to_string()))
+                        .await
+                        .unwrap();
+                }
+                ws.send(Message::text(json!(["EOSE", req[1]]).to_string()))
+                    .await
+                    .unwrap();
+                while let Some(Ok(row)) = ws.next().await {
+                    if row.is_close() {
+                        break;
+                    }
+                }
+            });
+            let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_kili"));
+            cmd.arg("req");
+            if live {
+                cmd.arg("--live");
+            }
+            cmd.args([
+                "--author",
+                crate::AUTHOR,
+                "--kind",
+                "0",
+                "--limit",
+                "1",
+                "--timeout-ms",
+                "1000",
+                &url,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+            let mut child = cmd.spawn().unwrap();
+            let mut raw = String::new();
+            let output = timeout(Duration::from_secs(5), async {
+                if live {
+                    let mut reader = BufReader::new(child.stdout.take().unwrap());
+                    loop {
+                        let mut line = String::new();
+                        assert!(reader.read_line(&mut line).await.unwrap() > 0);
+                        let row: Value = serde_json::from_str(&line).unwrap();
+                        raw.push_str(&line);
+                        if row["type"] == "relay" && row["end"] == "eose" {
+                            break;
+                        }
+                    }
+                    child
+                        .stdin
+                        .as_mut()
+                        .unwrap()
+                        .write_all(b"stop\n")
+                        .await
+                        .unwrap();
+                    child.stdin.take();
+                    reader.read_to_string(&mut raw).await.unwrap();
+                } else {
+                    child.stdin.take();
+                }
+                child.wait_with_output().await.unwrap()
+            })
+            .await
+            .unwrap();
+            raw.push_str(&String::from_utf8(output.stdout).unwrap());
+            timeout(Duration::from_secs(2), peer)
+                .await
+                .unwrap()
+                .unwrap();
+            let rows: Vec<Value> = raw
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert_eq!(
+                output.status.code(),
+                Some(if variant == 0 { 0 } else { 1 }),
+                "live={live} case={variant}: {rows:?}"
+            );
+            let events: Vec<_> = rows.iter().filter(|r| r["type"] == "event").collect();
+            if variant == 1 {
+                assert!(events.is_empty());
+            } else {
+                assert_eq!(events.len(), 1);
+                assert_eq!(events[0]["event"], modern);
+                assert_eq!(events[0]["sources"], json!([url]));
+            }
+            let report = rows.iter().rev().find(|r| r["type"] == "relay").unwrap();
+            assert_eq!(report["accepted"], if variant == 1 { 0 } else { 1 });
+            assert_eq!(report["future_dated"], if variant == 0 { 0 } else { 1 });
+        }
+    }
+}
