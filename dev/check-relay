@@ -152,12 +152,13 @@ def cleanup_child(proc, started, errors):
 
 
 class Relay:
-    def __init__(self, binary, scenario, directory):
+    def __init__(self, binary, scenario, directory, *, embedded=False):
         self.directory = directory
         self.first = threading.Event()
         self.first_line = b''
         self.errors = []
-        self.status = {'argv': [str(binary), '--scenario', str(scenario)]}
+        command = [str(binary), 'serve'] if embedded else [str(binary)]
+        self.status = {'argv': [*command, '--scenario', str(scenario)]}
         self.proc = subprocess.Popen(self.status['argv'], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      env=environment(), start_new_session=True)
@@ -336,7 +337,7 @@ def run_case(case, args, fixture, out):
             scenario = {'mode': 'ordered_reads', 'fixtures': [fixture], 'requests': [{
                 'filters': [{'authors': [AUTHOR], 'kinds': [1], 'limit': 10}], 'actions': script}]}
             dump(rd / 'scenario.json', scenario)
-            relay = Relay(args.relay, rd / 'scenario.json', rd)
+            relay = Relay(args.relay, rd / 'scenario.json', rd, embedded=args.embedded)
             relays.append(relay)
             urls.append(relay.ready())
         need(len(set(urls)) == len(urls), 'duplicate relay URLs')
@@ -420,18 +421,32 @@ def pinned_path(value, expected, executable=False):
     return path
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def parse_runner(parser):
     parser.add_argument('--cli', required=True)
     parser.add_argument('--cli-sha256', required=True)
-    parser.add_argument('--relay', required=True)
-    parser.add_argument('--relay-sha256', required=True)
-    parser.add_argument('--scenario', required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--relay')
+    mode.add_argument('--embedded', action='store_true', help='run the pinned CLI with serve')
+    parser.add_argument('--relay-sha256', help='required with --relay, forbidden with --embedded')
     parser.add_argument('--out', required=True)
-    parser.add_argument('--case', choices=CASES)
     args = parser.parse_args()
+    if args.embedded and args.relay_sha256 is not None:
+        parser.error('--embedded cannot be combined with --relay-sha256')
+    if not args.embedded and args.relay_sha256 is None:
+        parser.error('--relay requires --relay-sha256')
     args.cli = pinned_path(args.cli, args.cli_sha256, True)
-    args.relay = pinned_path(args.relay, args.relay_sha256, True)
+    if args.embedded:
+        args.relay, args.relay_sha256 = args.cli, args.cli_sha256
+    else:
+        args.relay = pinned_path(args.relay, args.relay_sha256, True)
+    return args
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--scenario', required=True)
+    parser.add_argument('--case', choices=CASES)
+    args = parse_runner(parser)
     fixture_path = pinned_path(args.scenario, FIXTURE_HASH)
     scenario = json.loads(fixture_path.read_bytes())
     same(scenario['fixtures'], [EXPECTED_EVENT], 'signed fixture')

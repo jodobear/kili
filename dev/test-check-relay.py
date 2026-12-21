@@ -115,6 +115,46 @@ def setup_probe(test, owner, invoke, fail):
 
 
 class Controls(unittest.TestCase):
+    def test_relay_command_and_pin(self):
+        with tempfile.TemporaryDirectory(dir=j.TEMP) as temp:
+            root = Path(temp)
+            cli = self.fake_relay(root)
+            relay = Path(sys.executable)
+            scenario = root / 'read.json'
+            j.dump(scenario, {'fixtures': [FIXTURE]})
+            cli_hash = hashlib.sha256(cli.read_bytes()).hexdigest()
+            relay_hash = hashlib.sha256(relay.read_bytes()).hexdigest()
+            fixture_hash = hashlib.sha256(scenario.read_bytes()).hexdigest()
+            for mode, options, command, digest in (
+                ('embedded', ['--embedded'], [str(cli), 'serve'], cli_hash),
+                ('external', ['--relay', str(relay), '--relay-sha256', relay_hash], [str(relay)], relay_hash),
+            ):
+                out = root / mode
+                argv = ['check-relay', '--cli', str(cli), '--cli-sha256', cli_hash,
+                        '--scenario', str(scenario), '--case', 'empty', '--out', str(out), *options]
+                with self.subTest(mode=mode), patch.object(sys, 'argv', argv), \
+                     patch.object(j, 'FIXTURE_HASH', fixture_hash), \
+                     patch.object(j.subprocess, 'Popen', side_effect=OSError('mock launch')) as spawn, \
+                     patch('builtins.print'):
+                    self.assertEqual(j.main(), 1)
+                    spawn.assert_called_once()
+                    self.assertEqual(spawn.call_args.args[0], command + ['--scenario', str(out / 'empty/0/scenario.json')])
+                    inputs = json.loads((out / 'inputs.json').read_text())
+                    self.assertEqual((inputs['relay'], inputs['relay_sha256']), (command[0], digest))
+                    self.assertEqual(inputs['embedded'], mode == 'embedded')
+
+    def test_incomplete_or_mixed_relay_options(self):
+        for options in ([], ['--relay', 'path'], ['--embedded', '--relay', 'path'],
+                        ['--embedded', '--relay-sha256', 'digest']):
+            argv = ['check-relay', '--cli', 'cli', '--cli-sha256', 'digest',
+                    '--scenario', 'scenario', '--out', 'out', *options]
+            with self.subTest(options=options), patch.object(sys, 'argv', argv), \
+                 patch.object(sys, 'stderr'), patch.object(j.subprocess, 'Popen') as spawn:
+                with self.assertRaises(SystemExit) as error:
+                    j.main()
+                self.assertEqual(error.exception.code, 2)
+                spawn.assert_not_called()
+
     def test_interrupted_started_thread_with_ident(self):
         from unittest.mock import Mock
         thread = Mock(ident=17)
@@ -164,14 +204,14 @@ class Controls(unittest.TestCase):
         class Relay:
             canonical = 'ws://127.0.0.1:32123/'
             url = canonical
-            def __init__(self, *args): pass
+            def __init__(self, *args, **kwargs): pass
             def ready(self): return self.url
             def stop(self): pass
         for fail in (1, 2):
             with self.subTest(fail=fail):
                 def invoke(directory):
                     with patch.object(j, 'Relay', Relay):
-                        result = j.run_case('ready-url', SimpleNamespace(cli='/inert/cli', relay='/inert/relay'), FIXTURE, directory)
+                        result = j.run_case('ready-url', SimpleNamespace(cli='/inert/cli', relay='/inert/relay', embedded=False), FIXTURE, directory)
                     self.assertFalse(result['ok'])
                     self.assertIn('inert start failure', result['error'])
                 setup_probe(self, j, invoke, fail)
@@ -340,7 +380,7 @@ print(json.dumps(dict(type='shutdown', requests=0, events=0, eose=0, connections
                            'sys.stderr.write("synthetic missing slash\\n")\n'
                            'sys.exit(2)\n')
             cli.chmod(0o700)
-            args = SimpleNamespace(cli=cli, relay=relay)
+            args = SimpleNamespace(cli=cli, relay=relay, embedded=False)
             with patch.object(j.socket, 'socket') as mock_socket:
                 mock_socket.return_value.__enter__.return_value.connect_ex.return_value = 111
                 result = j.run_case('ready-url', args, FIXTURE, directory)
@@ -402,7 +442,7 @@ print(json.dumps(dict(type='shutdown', requests=0, events=0, eose=0, connections
                 cli = directory / 'fake-cli'
                 cli.write_text('#!' + sys.executable + '\nimport sys\n' + body + '\n')
                 cli.chmod(0o700)
-                args = SimpleNamespace(cli=cli, relay=relay)
+                args = SimpleNamespace(cli=cli, relay=relay, embedded=False)
                 with patch.object(j.socket, 'socket') as mock_socket:
                     mock_socket.return_value.__enter__.return_value.connect_ex.return_value = 111
                     result = j.run_case('ready-url', args, FIXTURE, directory)
@@ -425,15 +465,23 @@ print(json.dumps(dict(type='shutdown', requests=0, events=0, eose=0, connections
         with tempfile.TemporaryDirectory(dir=j.TEMP) as temp:
             path = Path(temp) / 'input'
             path.write_bytes(b'wrong scenario')
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            argv = ['check-relay', '--cli', str(path), '--cli-sha256', digest,
-                    '--relay', str(path), '--relay-sha256', digest,
-                    '--scenario', str(path), '--out', str(Path(temp) / 'out')]
-            path.chmod(0o700)
-            with patch.object(sys, 'argv', argv), patch.object(j.subprocess, 'Popen') as popen:
-                with self.assertRaisesRegex(AssertionError, 'hash mismatch'):
-                    j.main()
-                popen.assert_not_called()
+            cli = self.fake_relay(Path(temp))
+            relay = Path(sys.executable)
+            digest = hashlib.sha256(cli.read_bytes()).hexdigest()
+            external = ['--relay', str(relay), '--relay-sha256']
+            for cli_hash, options, rejected in (
+                (digest, [*external, hashlib.sha256(relay.read_bytes()).hexdigest()], path),
+                (digest, ['--embedded'], path),
+                ('0' * 64, ['--embedded'], cli),
+                (digest, [*external, '0' * 64], relay),
+            ):
+                argv = ['check-relay', '--cli', str(cli), '--cli-sha256', cli_hash,
+                        '--scenario', str(path), '--out', str(Path(temp) / 'out'), *options]
+                with self.subTest(argv=argv), patch.object(sys, 'argv', argv), patch.object(j.subprocess, 'Popen') as popen:
+                    with self.assertRaises(AssertionError) as error:
+                        j.main()
+                    self.assertEqual(str(error.exception), f'hash mismatch {rejected}')
+                    popen.assert_not_called()
 
 
 if __name__ == '__main__':
