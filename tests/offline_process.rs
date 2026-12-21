@@ -165,7 +165,7 @@ fn identifier_canonical_encoding_and_existing_case_policy() {
         );
         for changed in [
             value.to_uppercase(),
-            format!("{}{}", &value[..5].to_uppercase(), &value[5..]),
+            format!("{}{}", value[..5].to_uppercase(), &value[5..]),
         ] {
             let out = run(&["id", "hex", &changed], b"");
             assert_eq!(out.status.code(), Some(2));
