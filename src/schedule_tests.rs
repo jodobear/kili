@@ -130,7 +130,7 @@ async fn exact_window_edges_rechecked_after_selection_and_durable_start() {
             (60_001, Some("expired")),
         ] {
             let scratch = Scratch::new();
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let listener = crate::process_test::bind_peer().await;
             let opts = scheduled(
                 &scratch,
                 format!("ws://{}/", listener.local_addr().unwrap()),
@@ -200,7 +200,7 @@ async fn permission_revocation_at_both_barriers_prevents_contact() {
     for stage in [Stage::Selected, Stage::Durable] {
         for which in ["parent", "job", "state"] {
             let scratch = Scratch::new();
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let listener = crate::process_test::bind_peer().await;
             let opts = scheduled(
                 &scratch,
                 format!("ws://{}/", listener.local_addr().unwrap()),
@@ -241,7 +241,7 @@ async fn permission_revocation_at_both_barriers_prevents_contact() {
 async fn terminal_write_failure_keeps_durable_unknown() {
     use futures::{SinkExt, StreamExt};
     let scratch = Scratch::new();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listener = crate::process_test::bind_peer().await;
     let opts = scheduled(
         &scratch,
         format!("ws://{}/", listener.local_addr().unwrap()),
@@ -351,7 +351,7 @@ async fn sigkill_at_durable_start_and_after_matching_ack_never_resends() {
     use tokio::io::{AsyncBufReadExt, BufReader};
     for mode in ["durable", "observed"] {
         let scratch = Scratch::new();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener = crate::process_test::bind_peer().await;
         let opts = scheduled(
             &scratch,
             format!("ws://{}/", listener.local_addr().unwrap()),

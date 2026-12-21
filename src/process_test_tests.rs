@@ -2,7 +2,7 @@
 
 #[tokio::test]
 async fn retained_listener_control_still_detects_open_endpoint() {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = bind_std_peer().await;
     let addr = listener.local_addr().unwrap();
     let retained = listener.try_clone().unwrap();
     let ((), observed) = probe_retirement(retire(|| {
@@ -151,7 +151,7 @@ async fn guarded_output_bounds_stalled_recovery() {
 #[tokio::test]
 #[should_panic(expected = "queued late contact")]
 async fn exclusive_close_checks_kernel_backlog_without_reactor_turn() {
-    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer = bind_peer().await;
     retire(|| {
         let _contact = std::net::TcpStream::connect_timeout(
             &peer.local_addr().unwrap(),
@@ -166,7 +166,7 @@ async fn exclusive_close_checks_kernel_backlog_without_reactor_turn() {
 #[tokio::test]
 #[should_panic(expected = "listener survived teardown")]
 async fn retirement_rejects_retained_listener() {
-    let peer = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let peer = bind_std_peer().await;
     peer.set_nonblocking(true).unwrap();
     let _retained = peer.try_clone().unwrap();
     retire_peers(vec![TcpListener::from_std(peer).unwrap()]).await;
@@ -175,12 +175,27 @@ async fn retirement_rejects_retained_listener() {
 #[tokio::test]
 async fn quiet_peer_retires_after_startup() {
     use futures::FutureExt;
-    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer = bind_peer().await;
     let addr = peer.local_addr().unwrap();
     let startup = DESCRIPTORS.read().await;
-    let mut work = std::pin::pin!(retire_peers(vec![peer]));
+    let mut work = std::pin::pin!(async {
+        let _lease = exclusive().await;
+        close_peer(peer);
+        // Keep the second assertion under the same allocation exclusion.
+        assert_refused(addr);
+    });
     assert!(work.as_mut().now_or_never().is_none());
     drop(startup);
     timeout(Duration::from_secs(3), work).await.unwrap();
-    assert_refused(addr);
+}
+
+#[tokio::test]
+async fn listener_allocation_waits_for_retirement_probe() {
+    use futures::FutureExt;
+    let retirement = exclusive().await;
+    let mut allocation = std::pin::pin!(bind_peer());
+    assert!(allocation.as_mut().now_or_never().is_none());
+    drop(retirement);
+    let peer = timeout(Duration::from_secs(3), allocation).await.unwrap();
+    retire_peers(vec![peer]).await;
 }

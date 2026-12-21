@@ -25,9 +25,7 @@ impl Trial {
         DirBuilder::new().mode(0o700).create(&path).unwrap();
         let mut peers = Vec::new();
         for _ in 0..3 {
-            peers.push(std::sync::Arc::new(
-                TcpListener::bind("127.0.0.1:0").await.unwrap(),
-            ));
+            peers.push(std::sync::Arc::new(crate::process_test::bind_peer().await));
         }
         let relays: Vec<_> = peers
             .iter()

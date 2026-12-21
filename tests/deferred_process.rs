@@ -199,7 +199,7 @@ async fn accepted(peer: &TcpListener) {
 }
 #[tokio::test]
 async fn broken_request_pipe_consumes_without_terminal_record_or_contact() {
-    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer = process_test::bind_peer().await;
     let job = Job::new(&peer).await;
     let (read, write) = std::io::pipe().unwrap();
     drop(read);
@@ -223,7 +223,7 @@ async fn broken_request_pipe_consumes_without_terminal_record_or_contact() {
 }
 #[tokio::test]
 async fn failed_final_pipe_after_send_preserves_signed_event_and_accepted_outcome() {
-    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer = process_test::bind_peer().await;
     let job = Job::new(&peer).await;
     let (mut child, startup) = command(&job.args()).guarded_spawn().await.unwrap();
     let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap());
@@ -255,7 +255,7 @@ async fn failed_final_pipe_after_send_preserves_signed_event_and_accepted_outcom
 
 #[tokio::test]
 async fn deferred_attempts_require_messages_only_for_relay_acknowledgements() {
-    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer = process_test::bind_peer().await;
     let job = Job::new(&peer).await;
     let path = job.root.join("job/state.json");
     let mut state: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -304,7 +304,7 @@ async fn deferred_attempts_require_messages_only_for_relay_acknowledgements() {
 async fn blocked_final_pipe_after_send_exits_and_preserves_outcome() {
     use std::os::fd::AsFd;
     use tokio::io::AsyncReadExt;
-    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer = process_test::bind_peer().await;
     let job = Job::new(&peer).await;
     let (read, write) = std::io::pipe().unwrap();
     let padding =
@@ -363,7 +363,7 @@ async fn blocked_final_pipe_after_send_exits_and_preserves_outcome() {
 #[tokio::test]
 async fn partial_request_timeout_closes_stdout_without_terminal_append() {
     use tokio::io::AsyncReadExt;
-    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer = process_test::bind_peer().await;
     let mut job = Job::new(&peer).await;
     job.path = job.root.join("partial-job").to_str().unwrap().into();
     job.create(Some("x".repeat(8192))).await;
@@ -419,7 +419,7 @@ async fn retire_peer(peer: TcpListener) {
 }
 #[tokio::test]
 async fn integration_start_and_listener_retirement_use_shared_owner() {
-    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer = process_test::bind_peer().await;
     let mut cmd = command(&["--help".into()]);
     let (started, start_observed) = process_test::probe_start(cmd.guarded_spawn()).await;
     let (child, startup) = started.unwrap();
@@ -454,7 +454,7 @@ async fn bounded_read<T>(
 #[tokio::test]
 #[should_panic(expected = "queued late contact")]
 async fn integration_detects_contact_while_retirement_queued() {
-    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer = process_test::bind_peer().await;
     process_test::contact_while_queued(peer.local_addr().unwrap(), retire_peer(peer)).await;
 }
 

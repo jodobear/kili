@@ -545,3 +545,14 @@ The schedule-host gate also runs `dev/test-unicode-signing.py`. Fixed public
 signatures cover 21800 and 22000 copies of é through external callback and
 one-shot publication, exact peer receipts and refused restart. No keys or new
 dependencies. An oversized serialized request must fail before process launch.
+
+Offline help regression coverage includes `id` and `draft` with stdin held open,
+invalid extra arguments and failed stdout. Literal examples compare exact JSON,
+including identifier format and every unsigned draft field.
+`checkpoint_kind0_versions_restart_with_distinct_sightings` uses three CLI
+processes and separate loopback sources. It retains two metadata versions across
+restart with their original sightings, exact current filters and no old contacts.
+Test-only listener allocation shares retirement exclusion. Unexpected contacts
+report local and remote endpoints; teardown still requires connection refusal.
+This prevents local allocation during a retirement probe, without attributing
+historical scheduling failures to port reuse or changing their deadlines.

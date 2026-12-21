@@ -19,6 +19,19 @@ use tokio::{
 
 static DESCRIPTORS: RwLock<()> = RwLock::const_new(());
 
+// A new listener must not reuse a just-closed port before the exclusive
+// retirement probe finishes. Share the existing startup/retirement lock.
+pub(crate) async fn bind_std_peer() -> std::net::TcpListener {
+    let _lease = DESCRIPTORS.read().await;
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap()
+}
+
+pub(crate) async fn bind_peer() -> TcpListener {
+    let peer = bind_std_peer().await;
+    peer.set_nonblocking(true).unwrap();
+    TcpListener::from_std(peer).unwrap()
+}
+
 pub(crate) async fn exclusive() -> tokio::sync::RwLockWriteGuard<'static, ()> {
     let lease = DESCRIPTORS.write().await;
     observe(Phase::Retire);
@@ -33,8 +46,10 @@ pub(crate) async fn retire<T>(close_and_check: impl FnOnce() -> T) -> T {
 pub(crate) async fn retire_peers(peers: Vec<TcpListener>) {
     let _lease = tokio::select! {
         biased;
-        (_, index, _) = futures::future::select_all(peers.iter().map(|p| Box::pin(p.accept()))) =>
-            panic!("queued late contact at peer {index}"),
+        (contact, index, _) = futures::future::select_all(peers.iter().map(|p| Box::pin(p.accept()))) => {
+            let local = peers[index].local_addr();
+            panic!("queued late contact at peer {index}: local={local:?}, contact={contact:?}");
+        }
         lease = exclusive() => lease,
     };
     for peer in peers {
@@ -46,7 +61,9 @@ pub(crate) async fn retire_peers(peers: Vec<TcpListener>) {
 pub(crate) fn assert_no_pending_contact(peer: &std::net::TcpListener, reason: &str) {
     let addr = peer.local_addr().unwrap();
     match peer.accept() {
-        Ok(_) => panic!("{reason} at {addr}"),
+        Ok((stream, remote)) => {
+            panic!("{reason}: local={addr}, remote={remote}, stream={stream:?}")
+        }
         Err(error) => assert_eq!(error.kind(), io::ErrorKind::WouldBlock, "{addr}: {error}"),
     }
 }
@@ -68,7 +85,11 @@ fn check_probe(addr: SocketAddr, probe: io::Result<TcpStream>) {
     match probe {
         Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {}
         Err(error) => panic!("inconclusive retirement probe at {addr}: {error}"),
-        Ok(stream) => panic!("listener survived teardown or port reused at {addr}: {stream:?}"),
+        Ok(stream) => panic!(
+            "listener survived teardown or port reused at {addr}: local={:?}, remote={:?}",
+            stream.local_addr(),
+            stream.peer_addr()
+        ),
     }
 }
 
