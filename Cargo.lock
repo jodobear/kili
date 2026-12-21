@@ -735,6 +735,7 @@ name = "kili"
 version = "0.1.0"
 dependencies = [
  "applecider",
+ "bech32",
  "futures",
  "nostr",
  "serde",

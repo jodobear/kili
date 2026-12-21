@@ -87,9 +87,17 @@ pub async fn draft(args: &[String]) -> Result<Value, Error> {
     Ok(json!({"pubkey":pubkey,"created_at":created_at,"kind":kind,"tags":[],"content":content}))
 }
 
+#[path = "pointers.rs"]
+mod pointers;
+
 pub async fn execute(args: Vec<String>) -> i32 {
     let result = match args.as_slice() {
-        [command, format, value] if command == "id" => identifier(format, value),
+        [command, format, value]
+            if command == "id" && matches!(format.as_str(), "npub" | "note" | "hex") =>
+        {
+            identifier(format, value)
+        }
+        [command, rest @ ..] if command == "id" => pointers::execute(rest),
         [command, rest @ ..] if command == "draft" => draft(rest).await,
         _ => Err("expected id FORMAT VALUE or draft options; use --help".into()),
     };

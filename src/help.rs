@@ -3,7 +3,7 @@ pub const MAIN: &str = r#"kili <command> [options]
 Commands:
   req       Read verified events from explicit loopback relays.
   verify    Verify signed events offline from stdin.
-  id        Convert public npub/note identifiers offline.
+  id        Convert and inspect public identifiers offline.
   draft     Prepare an unsigned event from bounded stdin content.
   publish   Send one pre-signed event to explicit loopback destinations.
   serve     Run a scripted loopback relay.
@@ -219,11 +219,21 @@ const ID: &str = r#"Usage:
   kili id npub HEX
   kili id note HEX
   kili id hex BECH32
+  kili id nevent ID [--author HEX] [--kind N] [--relay URL ...]
+  kili id nprofile PUBKEY [--relay URL ...]
+  kili id naddr IDENTIFIER --author HEX --kind N [--relay URL ...]
+  kili id inspect CODE
 
 Inputs and limits:
-  Offline public identifiers only, at most 128 bytes. No nsec or secret keys.
-  Hex input accepts either case. Decoding requires canonical lowercase npub/note.
-  JSONL {"type":"identifier","format":"npub|note|hex","value":"..."} on stdout.
+  Legacy npub/note/hex: at most 128 bytes. No nsec or secret keys.
+  Hex input accepts either case for legacy npub/note encoding.
+  Decoding requires canonical lowercase npub/note. Pointer public keys, including
+  --author, require lowercase hex.
+  Public pointers: 1023 encoded bytes, 8 relay hints, 255 bytes per TLV field.
+  Kinds 0..=65535. Inspection preserves TLV field values in any valid order.
+  Relay hints are data only, never contact permission. No network operations.
+  inspect emits a structured value; encoders emit a string value.
+  JSONL {"type":"identifier","format":"npub|note|hex|nevent|nprofile|naddr","value":"..."} on stdout.
 
 Examples:
   kili id npub 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798
