@@ -120,7 +120,7 @@ Sources already shut down before stdout writes, including failure writes.
 
 ## Scope and nak differences
 
-This first path covers finite verified kind-1 reads from owned loopback peers.
+This first path covers finite verified filtered reads from owned loopback peers.
 Compared with nak-style workflows, it requires explicit bounded author/kind
 filters, verifies received notes and reports source outcomes as structured JSONL.
 No arbitrary filter JSON, implicit relays, live subscriptions, general Internet
