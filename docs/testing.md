@@ -270,9 +270,11 @@ Parent owns independent review and actual downstream replay.
 
 ## Foreground schedule run
 
-Frozen independent `tests/schedule_run_process.rs`, SHA256
-`1fc778395112e2c1db5c50f17b84219054aeb3b0182cf2ad67e50affe25725e2`,
-owns sealed process cases. Accepted/rejected/unknown/unsent, exact signed EVENT and ACK,
+Original G2 `tests/schedule_run_process.rs` at
+`606c306eb608aef7c274923130418b6a42593d8e` has SHA256
+`1fc778395112e2c1db5c50f17b84219054aeb3b0182cf2ad67e50affe25725e2`.
+The current harness adds G3 and selects `CARGO_BIN_EXE_kili`. G2 covers
+accepted/rejected/unknown/unsent, exact signed EVENT and ACK,
 wrong/malformed ACK, silent timeout, window/grant/destination refusals, contention,
 SIGKILL after receipt, durable show, attempted cancel refusal, zero resends.
 Positive protocol progress gates on receipt, never sleep.
