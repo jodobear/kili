@@ -5,10 +5,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
-use tokio::{
-    net::TcpListener,
-    sync::{oneshot, watch},
-};
+use tokio::sync::{oneshot, watch};
 use tokio_tungstenite::{accept_async, tungstenite::Message};
 
 fn event() -> Value {
@@ -34,7 +31,10 @@ async fn retirement_case(case: &'static str) {
                 next["content"] = json!("forged");
             }
             let initial = matches!(case, "invalid" | "duplicate");
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            #[cfg(target_os = "linux")]
+            let listener = crate::process_test::bind_peer().await;
+            #[cfg(not(target_os = "linux"))]
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("ws://{}/", listener.local_addr().unwrap());
             let (send_next, next_ready) = oneshot::channel();
             let peer = tokio::spawn(async move {

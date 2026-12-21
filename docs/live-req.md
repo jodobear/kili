@@ -7,15 +7,20 @@ Current SDK pin: `c7c09dbf45bb1134721561c35304997513d8cddf`.
 
 ## Public process contract
 
-- Flushed JSONL `snapshot` records hold at most limit verified signed notes,
+- Flushed JSONL `snapshot` records hold at most limit verified signed events,
   newest first with ascending ID ties. Each replaces previous window.
   IDs deduplicate within window. Later windows may repeat IDs.
+- This is retained event history, not a current-profile projection. Kind 0 with
+  limit 2 can include two signed metadata versions from the same author, including
+  a superseded version. Timeline's current-profile view selects one current slot.
+  Restart preserves each retained version's original source sightings separately.
+  A restored sighting is not fresh-run acceptance or permission to contact a relay.
 - Snapshot `revision` names SDK store revision. `coalesced:true` means revision
   skipped since previous snapshot. Snapshots are current state, never a complete
-  event feed. Slow readers can miss intermediate states and older notes.
+  event feed. Slow readers can miss intermediate states and older events.
 - Live snapshots have full signed `events`, without per-event source claims.
   Flushed `relay` records report each source independently. `terminal:false`
-  EOSE keeps subscription open. Post-EOSE notes update window.
+  EOSE keeps subscription open. Post-EOSE events update window.
 - Timeout bounds each source's initial EOSE wait, including setup. Events do not
   reset deadline. Silent source times out while siblings continue. CLOSED and
   transport failure retire only affected source. No implicit retry.

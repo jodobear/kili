@@ -1,11 +1,13 @@
 #![cfg(unix)]
 use futures::{SinkExt, StreamExt};
+use nostr::prelude::*;
 use serde_json::{Value, json};
 use std::{
     fs,
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::Stdio,
+    sync::atomic::{AtomicUsize, Ordering},
     time::Duration,
 };
 use tokio::{
@@ -49,18 +51,53 @@ async fn run(
     author: &str,
     occupy: Option<&Path>,
 ) -> (i32, Vec<Value>, String) {
+    let events = if emit { vec![event()] } else { vec![] };
+    run_events(listener, options, &events, author, 1, 1, occupy).await
+}
+async fn run_events(
+    listener: &TcpListener,
+    options: &[&str],
+    events: &[Value],
+    author: &str,
+    kind: u16,
+    limit: usize,
+    occupy: Option<&Path>,
+) -> (i32, Vec<Value>, String) {
     timeout(Duration::from_secs(8), async {
         let url = format!("ws://{}/", listener.local_addr().unwrap());
-        let mut child = command(&url, author).args(options).spawn().unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_kili"));
+        cmd.args([
+            "req",
+            "--live",
+            "--author",
+            author,
+            "--kind",
+            &kind.to_string(),
+            "--limit",
+            &limit.to_string(),
+            "--timeout-ms",
+            "1000",
+            &url,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+        let mut child = cmd.args(options).spawn().unwrap();
         let peer = async {
             let (stream, _) = listener.accept().await.unwrap();
             let mut ws = accept_async(stream).await.unwrap();
             let req: Value =
                 serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+            assert_eq!(req.as_array().unwrap().len(), 3, "exactly one REQ filter");
             assert_eq!(req[0], "REQ");
-            assert_eq!(req[2], json!({"authors":[author],"kinds":[1],"limit":1}));
-            if emit {
-                ws.send(Message::text(json!(["EVENT", req[1], event()]).to_string()))
+            assert!(req[1].is_string(), "subscription ID must be a string");
+            assert_eq!(
+                req[2],
+                json!({"authors":[author],"kinds":[kind],"limit":limit})
+            );
+            for event in events {
+                ws.send(Message::text(json!(["EVENT", req[1], event]).to_string()))
                     .await
                     .unwrap();
             }
@@ -126,7 +163,12 @@ async fn run(
 struct Scratch(PathBuf);
 impl Scratch {
     fn new() -> Self {
-        let p = std::env::temp_dir().join(format!("cli-checkpoint-{}", std::process::id()));
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let p = std::env::temp_dir().join(format!(
+            "cli-checkpoint-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
         fs::create_dir(&p).unwrap();
         fs::set_permissions(&p, fs::Permissions::from_mode(0o700)).unwrap();
         Self(p)
@@ -310,4 +352,107 @@ async fn checkpoint_restart_filters_sightings_failures_and_no_grant_resurrection
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn checkpoint_kind0_versions_restart_with_distinct_sightings() {
+    let scratch = Scratch::new();
+    let first = scratch.0.join("first");
+    let second = scratch.0.join("second");
+    let keys = Keys::new(SecretKey::from_hex(&format!("{:064x}", 1)).unwrap());
+    let versions: Vec<Value> = [1_700_000_000, 1_700_000_001]
+        .into_iter()
+        .map(|created| {
+            serde_json::to_value(
+                EventBuilder::new(
+                    Kind::Metadata,
+                    format!("{{\"name\":\"version-{created}\"}}"),
+                )
+                .custom_created_at(Timestamp::from_secs(created))
+                .finalize(&keys)
+                .unwrap(),
+            )
+            .unwrap()
+        })
+        .collect();
+    let author = versions[0]["pubkey"].as_str().unwrap();
+    let old_a = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let old_b = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let fresh = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (code, _, err) = run_events(
+        &old_a,
+        &["--checkpoint-out", first.to_str().unwrap()],
+        &versions[..1],
+        author,
+        0,
+        2,
+        None,
+    )
+    .await;
+    assert_eq!(code, 0, "{err}");
+    let append_flags = [
+        "--checkpoint-in",
+        first.to_str().unwrap(),
+        "--checkpoint-out",
+        second.to_str().unwrap(),
+    ];
+    let (code, _, err) = tokio::select! {
+        contact = old_a.accept() => panic!("restored source granted demand: {contact:?}"),
+        result = run_events(&old_b, &append_flags, &versions[1..], author, 0, 2, None) => result,
+    };
+    assert_eq!(code, 0, "{err}");
+    let restore_flags = ["--checkpoint-in", second.to_str().unwrap()];
+    let (code, rows, err) = tokio::select! {
+        contact = old_a.accept() => panic!("old source A contacted: {contact:?}"),
+        contact = old_b.accept() => panic!("old source B contacted: {contact:?}"),
+        result = run_events(&fresh, &restore_flags, &[], author, 0, 2, None) => result,
+    };
+    assert_eq!(code, 0, "{err}");
+    let expected = json!([versions[1], versions[0]]);
+    let snapshots: Vec<_> = rows.iter().filter(|r| r["type"] == "snapshot").collect();
+    assert!(!snapshots.is_empty());
+    for snapshot in snapshots {
+        assert_eq!(snapshot["events"], expected);
+    }
+    let retained: Vec<_> = rows.iter().filter(|r| r["type"] == "event").collect();
+    assert_eq!(retained.len(), 2);
+    for (row, (event, peer)) in retained
+        .iter()
+        .zip([(&versions[1], &old_b), (&versions[0], &old_a)])
+    {
+        assert_eq!(row["event"], *event);
+        assert_eq!(
+            row["sources"],
+            json!([format!("ws://{}/", peer.local_addr().unwrap())])
+        );
+    }
+    let evidence: Vec<_> = rows.iter().filter(|r| r["type"] == "relay").collect();
+    assert!(!evidence.is_empty());
+    let fresh_url = format!("ws://{}/", fresh.local_addr().unwrap());
+    assert!(
+        evidence
+            .iter()
+            .all(|r| r["relay"] == fresh_url && r["accepted"] == 0)
+    );
+    assert!(
+        evidence
+            .iter()
+            .any(|r| r["terminal"] == false && r["end"] == "eose" && r["eose"] == true)
+    );
+    let terminal: Vec<_> = evidence.iter().filter(|r| r["terminal"] == true).collect();
+    assert_eq!(terminal.len(), 1);
+    assert_eq!(terminal[0]["end"], "stopped");
+    assert_eq!(terminal[0]["eose"], true);
+    assert_eq!(terminal[0]["clean"], true);
+    let stopped: Vec<_> = rows.iter().filter(|r| r["type"] == "stopped").collect();
+    assert_eq!(stopped.len(), 1);
+    assert_eq!(stopped[0]["clean"], true);
+    for peer in [&old_a, &old_b] {
+        assert!(
+            timeout(Duration::from_millis(30), peer.accept())
+                .await
+                .is_err(),
+            "old source gained a connection"
+        );
+    }
 }

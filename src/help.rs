@@ -215,5 +215,36 @@ pub fn command(args: &[String]) -> Option<&'static str> {
     }
 }
 
-const ID: &str = "Usage:\n  kili id npub HEX\n  kili id note HEX\n  kili id hex BECH32\n\nOffline public identifiers only, at most 128 bytes. No nsec or keys.\nJSONL value on stdout. Exit 0 success, 2 invalid input, 1 output failure.\nExample:\n  kili id npub 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798\n";
-const DRAFT: &str = "Usage:\n  kili draft --pubkey HEX --created-at SEC --kind N\n\nUnsigned event JSON on stdout, empty tags. Content from UTF-8 stdin, at most 65536 bytes.\nExplicit lowercase public key, decimal timestamp and kind 0..=65535 required.\nNo keys, signature, ID, relay contacts or authorization. Exit 0 success, 2 invalid,1 output failure.\nExample:\n  printf hello | kili draft --pubkey 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798 --created-at 60 --kind 1\n";
+const ID: &str = r#"Usage:
+  kili id npub HEX
+  kili id note HEX
+  kili id hex BECH32
+
+Inputs and limits:
+  Offline public identifiers only, at most 128 bytes. No nsec or secret keys.
+  Hex input accepts either case. Decoding requires canonical lowercase npub/note.
+  JSONL {"type":"identifier","format":"npub|note|hex","value":"..."} on stdout.
+
+Examples:
+  kili id npub 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798
+
+Exit status:
+  0: success. 2: invalid input. 1: output failure. Diagnostics go to stderr.
+"#;
+const DRAFT: &str = r#"Usage:
+  kili draft --pubkey HEX --created-at SEC --kind N
+
+Inputs and limits:
+  Unsigned event JSON on stdout, empty tags. UTF-8 stdin content: at most 65536 bytes.
+  Explicit lowercase public key, decimal timestamp and kind 0..=65535 required.
+  No secret keys, signature, ID, relay contacts or authorization.
+  Raw content fitting this limit may not fit scheduling. Encoded signed EVENT limit:
+  65536 bytes, including JSON escaping, fields and signature. The example host's
+  policy file also has a separate 65536-byte limit. These are not content budgets.
+
+Examples:
+  printf hello | kili draft --pubkey 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798 --created-at 60 --kind 1
+
+Exit status:
+  0: success. 2: invalid input. 1: output failure. Diagnostics go to stderr.
+"#;

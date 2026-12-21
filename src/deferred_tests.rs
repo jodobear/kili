@@ -245,7 +245,7 @@ struct Trial {
 impl Trial {
     async fn new() -> Self {
         let scratch = super::super::tests::Scratch::new();
-        let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let peer = crate::process_test::bind_peer().await;
         let url = format!("ws://{}/", peer.local_addr().unwrap());
         let opts = options(
             &[
@@ -585,7 +585,7 @@ fn expected_request(peer: &tokio::net::TcpListener) -> String {
 #[tokio::test]
 #[should_panic(expected = "relay contact before signed reply")]
 async fn owner_rejects_contact_queued_while_signer_pipes_are_ready() {
-    let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer = crate::process_test::bind_peer().await;
     let (mut pipes, request, reply) = pipes();
     pipes
         .request

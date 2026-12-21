@@ -34,7 +34,9 @@ async fn scoped_help_streams_limits_and_refusals() {
         main.as_bytes()
     );
     let mut outputs = vec![main];
-    for name in ["req", "verify", "publish", "schedule", "serve"] {
+    for name in [
+        "id", "draft", "req", "verify", "publish", "schedule", "serve",
+    ] {
         let text = help(name).await;
         for section in [
             "Usage:\n",
@@ -46,6 +48,30 @@ async fn scoped_help_streams_limits_and_refusals() {
         }
         assert!(text.contains(&format!("kili {name}")));
         match name {
+            "id" => {
+                for contract in [
+                    "128 bytes",
+                    "No nsec or secret keys",
+                    "Hex input accepts either case",
+                    "canonical lowercase npub/note",
+                    "\"type\":\"identifier\"",
+                    "\"value\"",
+                ] {
+                    assert!(text.contains(contract), "{contract}");
+                }
+            }
+            "draft" => {
+                for contract in [
+                    "UTF-8 stdin content: at most 65536 bytes.",
+                    "Encoded signed EVENT limit:\n  65536 bytes,",
+                    "JSON escaping",
+                    "policy file also has a separate 65536-byte limit.",
+                    "lowercase public key",
+                    "No secret keys",
+                ] {
+                    assert!(text.contains(contract), "{contract}");
+                }
+            }
             "req" => {
                 for contract in [
                     "1..=1000",
@@ -117,7 +143,9 @@ async fn scoped_help_streams_limits_and_refusals() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn help_output_failure_is_not_success() {
-    for name in ["", "req", "verify", "publish", "schedule", "serve"] {
+    for name in [
+        "", "id", "draft", "req", "verify", "publish", "schedule", "serve",
+    ] {
         let args = if name.is_empty() {
             vec!["--help".into()]
         } else {
@@ -371,4 +399,53 @@ async fn documented_examples_run_offline_and_on_owned_loopback() {
     assert_eq!(executed, 11, "all documented command examples selected");
     assert!(scratch.0.join("cache-a").is_file());
     assert!(scratch.0.join("cache-b").is_file());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn documented_id_and_draft_examples_have_exact_json() {
+    let cases = [
+        (
+            "id",
+            json!({"type":"identifier", "format":"npub", "value":"npub10xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqpkge6d"}),
+        ),
+        (
+            "draft",
+            json!({"pubkey":AUTHOR, "created_at":60, "kind":1, "tags":[], "content":"hello"}),
+        ),
+    ];
+    for (name, expected) in cases {
+        let text = help(name).await;
+        let example = text
+            .split("Examples:\n")
+            .nth(1)
+            .unwrap()
+            .split("\nExit status:")
+            .next()
+            .unwrap()
+            .trim();
+        assert_eq!(example.lines().count(), 1, "execute every offline example");
+        let script = format!("kili() {{ \"$CLI\" \"$@\"; }}; {example}");
+        let out = timeout(
+            Duration::from_secs(3),
+            Command::new("sh")
+                .args(["-c", &script])
+                .env("CLI", env!("CARGO_BIN_EXE_kili"))
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{name}: {:?}", out.stderr);
+        assert!(out.stderr.is_empty());
+        assert_eq!(out.stdout.iter().filter(|&&b| b == b'\n').count(), 1);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+            expected
+        );
+    }
 }
