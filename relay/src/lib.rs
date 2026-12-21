@@ -24,7 +24,6 @@ type Result<T> = std::result::Result<T, &'static str>;
 
 struct Log {
   writer: std::sync::mpsc::SyncSender<String>,
-  finished: oneshot::Receiver<Result<()>>,
   seq: u64,
   events: u64,
   eose: u64,
@@ -37,7 +36,7 @@ struct Log {
   publication: bool,
 }
 impl Log {
-  fn new(publication: bool) -> Self {
+  fn new(publication: bool) -> (Self, oneshot::Receiver<Result<()>>) {
     let (writer, records) = std::sync::mpsc::sync_channel::<String>(256);
     let (done, finished) = oneshot::channel();
     std::thread::spawn(move || {
@@ -52,24 +51,26 @@ impl Log {
       })();
       let _ = done.send(result);
     });
-    Self {
-      writer,
+    (
+      Self {
+        writer,
+        seq: 0,
+        events: 0,
+        eose: 0,
+        requests: 0,
+        connections: 0,
+        active_connection: None,
+        connection_start: (0, 0, 0, 0, 0),
+        publishes: 0,
+        acks: 0,
+        publication,
+      },
       finished,
-      seq: 0,
-      events: 0,
-      eose: 0,
-      requests: 0,
-      connections: 0,
-      active_connection: None,
-      connection_start: (0, 0, 0, 0, 0),
-      publishes: 0,
-      acks: 0,
-      publication,
-    }
+    )
   }
-  async fn finish(self) -> Result<()> {
+  async fn finish(self, finished: oneshot::Receiver<Result<()>>) -> Result<()> {
     drop(self.writer);
-    timeout(Duration::from_millis(500), self.finished)
+    timeout(Duration::from_millis(500), finished)
       .await
       .map_err(|_| "stdout drain timeout")?
       .map_err(|_| "stdout writer stopped")?
@@ -126,12 +127,17 @@ pub async fn run(path: &Path) -> Result<()> {
       .local_addr()
       .map_err(|_| "local address unavailable")?
   );
-  let mut log = Log::new(matches!(scenario, Scenario::Publication { .. }));
+  let (mut log, mut finished) = Log::new(matches!(scenario, Scenario::Publication { .. }));
   log.emit(json!({"type":"ready","url":url}))?;
   let mut stop = stop_input();
   let result = tokio::select! {
     biased;
     _ = &mut stop => Ok(()),
+    // While the sender is live, writer completion means output failed.
+    output = &mut finished => return Err(match output {
+      Ok(Err(error)) => error,
+      _ => "stdout writer stopped",
+    }),
     result = serve(&listener, &scenario, &mut log) => result,
   };
   // Dropping serve retires every pending callback and closes its owned socket.
@@ -143,7 +149,7 @@ pub async fn run(path: &Path) -> Result<()> {
     record["acks"] = log.acks.into();
   }
   log.emit(record)?;
-  log.finish().await?;
+  log.finish(finished).await?;
   result
 }
 

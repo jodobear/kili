@@ -1098,3 +1098,28 @@ async fn invalid_serve_arguments_fail_before_ready() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("expected serve --scenario PATH"));
   }
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn failed_ready_write_exits_with_stdin_open() {
+  let input = Input::new(&example());
+  let mut child = command(&input)
+    .stdout(
+      std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap(),
+    )
+    .spawn()
+    .unwrap();
+  let _keep_open = child.stdin.take().unwrap();
+  let output = timeout(WAIT, child.wait_with_output())
+    .await
+    .expect("ready write failed with stdin open")
+    .unwrap();
+  assert_eq!(output.status.code(), Some(2));
+  assert_eq!(
+    output.stderr,
+    b"applecider-cli: serve: stdout unavailable\n"
+  );
+}
