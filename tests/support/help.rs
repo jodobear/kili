@@ -34,7 +34,7 @@ async fn scoped_help_streams_limits_and_refusals() {
         main.as_bytes()
     );
     let mut outputs = vec![main];
-    for name in ["req", "verify", "publish", "schedule"] {
+    for name in ["req", "verify", "publish", "schedule", "serve"] {
         let text = help(name).await;
         for section in [
             "Usage:\n",
@@ -74,6 +74,11 @@ async fn scoped_help_streams_limits_and_refusals() {
                 }
                 assert!(!text.contains("--author"));
             }
+            "serve" => {
+                for contract in ["--scenario PATH", "127.0.0.1", "EOF", "one client"] {
+                    assert!(text.contains(contract), "{contract}");
+                }
+            }
             "schedule" => {
                 for contract in [
                     "--mode sign-later",
@@ -112,7 +117,7 @@ async fn scoped_help_streams_limits_and_refusals() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn help_output_failure_is_not_success() {
-    for name in ["", "req", "verify", "publish", "schedule"] {
+    for name in ["", "req", "verify", "publish", "schedule", "serve"] {
         let args = if name.is_empty() {
             vec!["--help".into()]
         } else {
@@ -161,8 +166,14 @@ async fn documented_examples_run_offline_and_on_owned_loopback() {
         format!("{event}\n{event}\n"),
     )
     .unwrap();
+    fs::create_dir_all(scratch.0.join("relay/scenarios")).unwrap();
+    fs::write(
+        scratch.0.join("relay/scenarios/read.json"),
+        include_bytes!("../../relay/scenarios/read.json"),
+    )
+    .unwrap();
     let mut executed = 0;
-    for name in ["verify", "req", "publish", "schedule"] {
+    for name in ["verify", "req", "publish", "schedule", "serve"] {
         let text = help(name).await;
         let examples = text
             .split("Examples:\n")
@@ -302,6 +313,18 @@ async fn documented_examples_run_offline_and_on_owned_loopback() {
                         rows.iter()
                             .any(|r| r["type"] == "relay" && r["end"] == "eose")
                     );
+                } else if name == "serve" {
+                    assert_eq!(rows.len(), 2);
+                    assert_eq!(rows[0]["type"], "ready");
+                    assert!(
+                        rows[0]["url"]
+                            .as_str()
+                            .unwrap()
+                            .starts_with("ws://127.0.0.1:")
+                    );
+                    assert_eq!(rows[1]["type"], "shutdown");
+                    assert_eq!(rows[1]["ok"], true);
+                    assert_eq!(rows[1]["connections"], 0);
                 } else if name == "verify" {
                     assert_eq!(rows.len(), if line.contains("--jsonl") { 2 } else { 1 });
                     assert!(
@@ -345,7 +368,7 @@ async fn documented_examples_run_offline_and_on_owned_loopback() {
             executed += 1;
         }
     }
-    assert_eq!(executed, 10, "all documented command examples selected");
+    assert_eq!(executed, 11, "all documented command examples selected");
     assert!(scratch.0.join("cache-a").is_file());
     assert!(scratch.0.join("cache-b").is_file());
 }

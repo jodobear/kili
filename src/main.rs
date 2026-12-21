@@ -208,6 +208,13 @@ async fn main() {
             diagnostic(format_args!("applecider-cli: {e}"));
             2
         }
+        Ok(Some(args::Command::Serve(path))) => match relay::run(&path).await {
+            Ok(()) => 0,
+            Err(error) => {
+                diagnostic(format_args!("applecider-cli: serve: {error}"));
+                2
+            }
+        },
         Ok(Some(args::Command::Schedule(args))) => {
             #[cfg(target_os = "linux")]
             {

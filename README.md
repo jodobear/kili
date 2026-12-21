@@ -1,11 +1,12 @@
 # applecider-cli
 
 Finite/live verified Nostr requests and pre-signed event publication through public Applecider SDK APIs.
-Network commands use explicit loopback peers only. `verify` works offline.
+Client commands use explicit loopback peers. [Scripted relay](relay/README.md) runs on localhost. `verify` works offline.
 
 ```sh
 cargo build --locked --offline
 target/debug/applecider-cli --help
+target/debug/applecider-cli serve --help
 target/debug/applecider-cli req --help
 target/debug/applecider-cli req \
   --author 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798 \

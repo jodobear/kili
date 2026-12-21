@@ -4,6 +4,7 @@ Commands:
   req       Read verified kind-1 notes from explicit loopback relays.
   verify    Verify signed events offline from stdin.
   publish   Send one pre-signed event to explicit loopback destinations.
+  serve     Run a scripted loopback relay.
   schedule  Store, inspect, cancel or run a Linux publication job.
 
 Help:
@@ -11,8 +12,9 @@ Help:
   applecider-cli verify --help
   applecider-cli publish --help
   applecider-cli schedule --help
+  applecider-cli serve --help
 
-Network commands require 1 to 8 explicit loopback ws:// URLs. No default relays,
+Read and publish commands require 1 to 8 explicit loopback ws:// URLs. No default relays,
 redirects, keys or signing. JSONL results go to stdout, diagnostics to stderr.
 Check exit status as well as results. Unknown publication outcomes never permit
 automatic retry. Stored jobs and checkpoints grant no execution permission.
@@ -21,6 +23,24 @@ Example, with a caller-supplied signed event file:
   applecider-cli verify < signed-event.json
 
 Use --help or -h for this index. Command help lists limits and exit status.
+"#;
+
+const SERVE: &str = r#"Usage:
+  applecider-cli serve --scenario PATH
+
+Inputs and limits:
+  One JSON script up to 1 MiB. Validate signed fixtures before binding.
+  Bind 127.0.0.1 on an ephemeral port, one client at a time.
+  Copy the ready record's URL unchanged. Keep stdin open while serving.
+  Enter stop or send EOF to cancel pending replies and close the listener.
+  Each process has independent state. See relay/README.md for script modes.
+
+Examples:
+  applecider-cli serve --scenario relay/scenarios/read.json
+
+Exit status:
+  0: clean shutdown. JSONL records go to stdout.
+  2: invalid input or relay failure. Diagnostics go to stderr.
 "#;
 
 const REQ: &str = r#"Usage:
@@ -180,6 +200,7 @@ Exit status:
 pub fn command(args: &[String]) -> Option<&'static str> {
     match args {
         [name, flag] if flag == "--help" => match name.as_str() {
+            "serve" => Some(SERVE),
             "req" => Some(REQ),
             "verify" => Some(VERIFY),
             "publish" => Some(PUBLISH),
