@@ -221,7 +221,8 @@ const ID: &str = r#"Usage:
   kili id hex BECH32
 
 Inputs and limits:
-  Offline public identifiers only, at most 128 bytes. No nsec or keys.
+  Offline public identifiers only, at most 128 bytes. No nsec or secret keys.
+  Hex input accepts either case. Decoding requires canonical lowercase npub/note.
   JSONL {"type":"identifier","format":"npub|note|hex","value":"..."} on stdout.
 
 Examples:
@@ -236,7 +237,7 @@ const DRAFT: &str = r#"Usage:
 Inputs and limits:
   Unsigned event JSON on stdout, empty tags. UTF-8 stdin content: at most 65536 bytes.
   Explicit lowercase public key, decimal timestamp and kind 0..=65535 required.
-  No keys, signature, ID, relay contacts or authorization.
+  No secret keys, signature, ID, relay contacts or authorization.
   Raw content fitting this limit may not fit scheduling. Encoded signed EVENT limit:
   65536 bytes, including JSON escaping, fields and signature. The example host's
   policy file also has a separate 65536-byte limit. These are not content budgets.

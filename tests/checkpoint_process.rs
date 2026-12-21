@@ -89,7 +89,9 @@ async fn run_events(
             let mut ws = accept_async(stream).await.unwrap();
             let req: Value =
                 serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+            assert_eq!(req.as_array().unwrap().len(), 3, "exactly one REQ filter");
             assert_eq!(req[0], "REQ");
+            assert!(req[1].is_string(), "subscription ID must be a string");
             assert_eq!(
                 req[2],
                 json!({"authors":[author],"kinds":[kind],"limit":limit})
@@ -419,8 +421,25 @@ async fn checkpoint_kind0_versions_restart_with_distinct_sightings() {
     }
     let evidence: Vec<_> = rows.iter().filter(|r| r["type"] == "relay").collect();
     assert!(!evidence.is_empty());
-    assert!(evidence.iter().all(|r| r["accepted"] == 0));
-    assert!(rows.iter().any(|r| r["type"] == "stopped"));
+    let fresh_url = format!("ws://{}/", fresh.local_addr().unwrap());
+    assert!(
+        evidence
+            .iter()
+            .all(|r| r["relay"] == fresh_url && r["accepted"] == 0)
+    );
+    assert!(
+        evidence
+            .iter()
+            .any(|r| r["terminal"] == false && r["end"] == "eose" && r["eose"] == true)
+    );
+    let terminal: Vec<_> = evidence.iter().filter(|r| r["terminal"] == true).collect();
+    assert_eq!(terminal.len(), 1);
+    assert_eq!(terminal[0]["end"], "stopped");
+    assert_eq!(terminal[0]["eose"], true);
+    assert_eq!(terminal[0]["clean"], true);
+    let stopped: Vec<_> = rows.iter().filter(|r| r["type"] == "stopped").collect();
+    assert_eq!(stopped.len(), 1);
+    assert_eq!(stopped[0]["clean"], true);
     for peer in [&old_a, &old_b] {
         assert!(
             timeout(Duration::from_millis(30), peer.accept())

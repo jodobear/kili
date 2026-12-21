@@ -51,7 +51,9 @@ async fn scoped_help_streams_limits_and_refusals() {
             "id" => {
                 for contract in [
                     "128 bytes",
-                    "No nsec",
+                    "No nsec or secret keys",
+                    "Hex input accepts either case",
+                    "canonical lowercase npub/note",
                     "\"type\":\"identifier\"",
                     "\"value\"",
                 ] {
@@ -60,12 +62,12 @@ async fn scoped_help_streams_limits_and_refusals() {
             }
             "draft" => {
                 for contract in [
-                    "UTF-8 stdin",
-                    "65536 bytes",
-                    "Encoded signed EVENT",
+                    "UTF-8 stdin content: at most 65536 bytes.",
+                    "Encoded signed EVENT limit:\n  65536 bytes,",
                     "JSON escaping",
-                    "policy file",
-                    "No keys",
+                    "policy file also has a separate 65536-byte limit.",
+                    "lowercase public key",
+                    "No secret keys",
                 ] {
                     assert!(text.contains(contract), "{contract}");
                 }
@@ -399,6 +401,7 @@ async fn documented_examples_run_offline_and_on_owned_loopback() {
     assert!(scratch.0.join("cache-b").is_file());
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn documented_id_and_draft_examples_have_exact_json() {
     let cases = [

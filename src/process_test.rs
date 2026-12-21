@@ -55,6 +55,13 @@ pub(crate) async fn retire_peers(peers: Vec<TcpListener>) {
     for peer in peers {
         close_peer(peer);
     }
+    let _ = RETIRE_CHECK.try_with(|check| check());
+}
+
+// Test-specific assertions run on the actual retirement path while allocation
+// remains excluded. The task-local callback cannot affect sibling tests.
+tokio::task_local! {
+    static RETIRE_CHECK: Box<dyn Fn()>;
 }
 
 // The kernel can queue a connection before Tokio reports readiness.

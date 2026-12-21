@@ -178,15 +178,20 @@ async fn quiet_peer_retires_after_startup() {
     let peer = bind_peer().await;
     let addr = peer.local_addr().unwrap();
     let startup = DESCRIPTORS.read().await;
-    let mut work = std::pin::pin!(async {
-        let _lease = exclusive().await;
-        close_peer(peer);
-        // Keep the second assertion under the same allocation exclusion.
-        assert_refused(addr);
-    });
+    let checked = std::rc::Rc::new(Cell::new(false));
+    let observed = checked.clone();
+    let mut work = std::pin::pin!(RETIRE_CHECK.scope(
+        Box::new(move || {
+            assert!(DESCRIPTORS.try_read().is_err(), "retirement lease absent");
+            assert_refused(addr);
+            observed.set(true);
+        }),
+        retire_peers(vec![peer]),
+    ));
     assert!(work.as_mut().now_or_never().is_none());
     drop(startup);
     timeout(Duration::from_secs(3), work).await.unwrap();
+    assert!(checked.get(), "retirement callback bypassed");
 }
 
 #[tokio::test]
