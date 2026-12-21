@@ -195,7 +195,10 @@ mod tests {
         hints.extend(args(&["--relay", "wss://example.test/"]));
         assert!(execute(&hints).is_err());
         assert!(validate("naddr", &[0, 1, 255]).is_err());
-        assert!(validate("nevent", &[3, 4, 0, 1, 0, 0]).is_err());
+        let mut wire_kind_overflow = vec![0, 32];
+        wire_kind_overflow.extend([0; 32]);
+        wire_kind_overflow.extend([3, 4, 0, 1, 0, 0]);
+        assert!(validate("nevent", &wire_kind_overflow).is_err());
         assert!(execute(&args(&["nprofile", &"f".repeat(64)])).is_err());
         assert!(execute(&args(&["nevent", key, "--relay", "not a url"])).is_err());
         assert!(inspect(&"n".repeat(1025)).is_err());
