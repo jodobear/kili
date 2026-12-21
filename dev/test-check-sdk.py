@@ -14,7 +14,7 @@ PIN = "689a23e22bfd87169c2205d9ea8a6159b9493c8e"
 APP = "d489ae15d24b2105c2a550e0883d29b09cf47f07"
 SUITES = ['process', 'live_process', 'checkpoint_process', 'publish_process', 'verify_process',
           'schedule_process', 'schedule_storage', 'schedule_run_process',
-          'schedule_run_controls', 'unit', 'deferred_process']
+          'schedule_run_controls', 'serve_process', 'relay-lib', 'unit', 'deferred_process']
 
 FAKE_GIT = r'''#!/usr/bin/env python3
 import os, sys
@@ -69,11 +69,13 @@ elif args == ['build', '--locked', '--offline', '--bin', 'applecider-cli', '--ta
  label = 'build'
 elif args == base+['--all-targets', '--', '--test-threads=1']:
  label = 'native'
+elif args == base+['--lib']:
+ label = 'relay-lib'
 elif args == base+['--bin', 'applecider-cli']:
  label = 'unit'
 elif args == base+['--test', 'deferred_process', '--', '--test-threads=1']:
  label = 'deferred_process'
-elif len(args) == 5 and args[:4] == base+['--test'] and args[4] in json.loads(os.environ['SUITES'])[:-2]:
+elif len(args) == 5 and args[:4] == base+['--test'] and args[4] in json.loads(os.environ['SUITES'])[:-3]:
  label = args[4]
 elif args == base+['--features', 'g4-acceptance', '--test', 'g4', '--', '--list']:
  label = 'g4-list'

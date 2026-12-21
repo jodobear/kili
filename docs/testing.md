@@ -72,7 +72,7 @@ targets need no downloads.
 
 Each run uses Rust 1.100.1, two jobs and a separate target under
 `$HOME/.cache/tmp`. Temporary copies disappear on exit. Each suite needs a
-nonzero passing count. The runner selects suites, including binary tests,
+nonzero passing count. The runner selects suites, including relay library, serve process and binary tests,
 serial deferred-process tests and protected default-image G4 acceptance.
 Use command output for current counts.
 
@@ -94,6 +94,22 @@ Linux loopback results establish no proof, performance, public-network, Windows
 or IPv6 claim. Parent review and integration remain separate.
 
 ## CLI and development relay
+
+Use `--embedded` to run both roles in separate processes from the same
+verified binary. The HTTP rejection control still uses its own helper.
+
+```sh
+CLI_BIN="$PWD/target/debug/applecider-cli"
+CLI_SHA=$(sha256sum "$CLI_BIN" | cut -d ' ' -f1)
+work=$(mktemp -d "$HOME/.cache/tmp/embedded.XXXXXXXX")
+dev/check-relay --cli "$CLI_BIN" --cli-sha256 "$CLI_SHA" --embedded \
+  --scenario "$PWD/relay/scenarios/read.json" --out "$work/read"
+dev/check-publish --cli "$CLI_BIN" --cli-sha256 "$CLI_SHA" --embedded \
+  --out "$work/publish"
+```
+
+To compare with the standalone relay, replace `--embedded` with
+`--relay PATH --relay-sha256 SHA`. Both modes use the same checks.
 
 `dev/check-relay` checks trusted prebuilt CLI/relay handoff on owned IPv4 loopback
 peers. Uses Python 3 stdlib and explicit CLI/relay binaries. No builds,

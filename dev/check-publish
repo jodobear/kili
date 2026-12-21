@@ -217,8 +217,10 @@ def run_case(case, args, out):
             rd = directory / str(i); rd.mkdir()
             s.dump(rd / 'scenario.json', dict(mode='publication', fixtures=[event_for(case)], requests=[],
                                              publications=[dict(fixture=0, actions=actions)]))
-            binary = ROOT / 'http-reject.py' if case == 'handshake-reject' else args.relay
-            relay = s.Relay(binary, rd / 'scenario.json', rd)
+            if case == 'handshake-reject':
+                relay = s.Relay(ROOT / 'http-reject.py', rd / 'scenario.json', rd)
+            else:
+                relay = s.Relay(args.relay, rd / 'scenario.json', rd, embedded=args.embedded)
             relays.append(relay); urls.append(relay.ready())
         command = [str(args.cli), 'publish', '--timeout-ms', '700', *urls]
         raw, err, code = process(command, payload(case), directory)
@@ -248,18 +250,15 @@ def run_case(case, args, out):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ('cli', 'cli-sha256', 'relay', 'relay-sha256', 'out'): parser.add_argument('--' + name, required=True)
     parser.add_argument('--case', choices=CASES)
-    args = parser.parse_args()
-    args.cli = s.pinned_path(args.cli, args.cli_sha256, True)
-    args.relay = s.pinned_path(args.relay, args.relay_sha256, True)
+    args = s.parse_runner(parser)
     fixture = s.pinned_path(str(ROOT / 'publish.pinned.json'), FIXTURE_HASH)
     s.same(json.loads(fixture.read_bytes())['fixtures'], [EVENT], 'fixture exact signed fields')
     out = Path(args.out)
     s.need(out.is_absolute() and Path(s.TEMP).resolve() in out.resolve().parents, 'output must be below temporary root')
     out.mkdir(mode=0o700, exist_ok=False)
     s.dump(out / 'inputs.json', dict(cli=str(args.cli), cli_sha256=args.cli_sha256,
-                                    relay=str(args.relay), relay_sha256=args.relay_sha256,
+                                    relay=str(args.relay), relay_sha256=args.relay_sha256, embedded=args.embedded,
                                     fixture_sha256=FIXTURE_HASH, boundary_hashes=boundary.BOUNDARIES,
                                     http_helper_sha256=hashlib.sha256((ROOT / 'http-reject.py').read_bytes()).hexdigest()))
     results = []

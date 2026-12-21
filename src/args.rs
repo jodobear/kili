@@ -3,6 +3,7 @@ use applecider::{Filter, relay::RelayIdentity};
 pub enum Command {
     Help(&'static str),
     Schedule(Vec<String>),
+    Serve(std::path::PathBuf),
     Request(Box<Args>),
     Verify { jsonl: bool },
 }
@@ -26,6 +27,16 @@ impl Args {
         if let Some(text) = crate::help::command(&args) {
             return Ok(Some(Command::Help(text)));
         }
+        if args.first().map(String::as_str) == Some("serve") {
+            return match args.as_slice() {
+                [_, flag, path]
+                    if flag == "--scenario" && !path.is_empty() && !path.starts_with('-') =>
+                {
+                    Ok(Some(Command::Serve(path.into())))
+                }
+                _ => Err("expected serve --scenario PATH; use serve --help"),
+            };
+        }
         if args.first().map(String::as_str) == Some("verify") {
             return match args.as_slice() {
                 [_] => Ok(Some(Command::Verify { jsonl: false })),
@@ -38,7 +49,7 @@ impl Args {
         }
         let publish = args.first().map(String::as_str) == Some("publish");
         if !publish && args.first().map(String::as_str) != Some("req") {
-            return Err("expected req, publish, verify or schedule; use --help");
+            return Err("expected req, publish, verify, schedule or serve; use --help");
         }
         let (mut author, mut kind, mut limit, mut timeout) = (None, None, None, None);
         let (mut checkpoint_in, mut checkpoint_out) = (None, None);

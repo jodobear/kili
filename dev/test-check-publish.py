@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Offline synthetic controls. No sockets, product binaries or relay binaries."""
 import copy
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
 from importlib.machinery import SourceFileLoader
@@ -15,6 +17,23 @@ p = importlib.util.module_from_spec(spec); spec.loader.exec_module(p)
 URL = 'ws://127.0.0.1:7777/'
 
 class Controls(unittest.TestCase):
+    def test_embedded_and_http_helper_commands(self):
+        cli = sys.executable
+        digest = hashlib.sha256(Path(cli).read_bytes()).hexdigest()
+        for case, command in (('accept', [cli, 'serve']), ('handshake-reject', [str(ROOT / 'http-reject.py')])):
+            out = self.temporary() / 'out'
+            argv = ['check-publish', '--cli', cli, '--cli-sha256', digest,
+                    '--embedded', '--case', case, '--out', str(out)]
+            with self.subTest(case=case), patch.object(sys, 'argv', argv), \
+                 patch.object(p.subprocess, 'Popen', side_effect=OSError('mock launch')) as spawn, \
+                 patch('builtins.print'):
+                self.assertEqual(p.main(), 1)
+                spawn.assert_called_once()
+                self.assertEqual(spawn.call_args.args[0], command + ['--scenario', str(out / case / '0/scenario.json')])
+                inputs = json.loads((out / 'inputs.json').read_text())
+                self.assertTrue(inputs['embedded'])
+                self.assertEqual((inputs['relay'], inputs['relay_sha256']), (cli, digest))
+
     def test_partial_thread_start(self):
         spec = importlib.util.spec_from_loader('relay_controls', SourceFileLoader('relay_controls', str(ROOT / 'test-check-relay.py')))
         controls = importlib.util.module_from_spec(spec); spec.loader.exec_module(controls)
@@ -88,7 +107,6 @@ class Controls(unittest.TestCase):
         with self.assertRaises(AssertionError): p.s.ready_url(dict(type='ready', seq=1, url='ws://example.com/'))
 
     def test_publication_inputs_and_anchor(self):
-        import hashlib
         data = (ROOT / 'publish.pinned.json').read_bytes()
         self.assertEqual(hashlib.sha256(data).hexdigest(), p.FIXTURE_HASH)
         self.assertEqual(data, (ROOT.parent / 'fixtures/publish.pinned.json').read_bytes())

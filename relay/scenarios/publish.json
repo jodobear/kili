@@ -1,0 +1,56 @@
+{
+  "mode": "publication",
+  "fixtures": [
+    {
+      "id": "9ccafd06b3a7a935ef61dcfdde36de009d083536b3bf296aa149676243493014",
+      "pubkey": "385c3a6ec0b9d57a4330dbd6284989be5bd00e41c535f9ca39b6ae7c521b81cd",
+      "created_at": 1700000000,
+      "kind": 1,
+      "tags": [
+        [
+          "e",
+          "c8acc12a232ea6caedfaaf0c52148635de6ffd312c3f432c6eca11720c102e54",
+          "",
+          "root"
+        ],
+        [
+          "client-x",
+          "value",
+          "",
+          "extra"
+        ],
+        [
+          "x"
+        ],
+        [
+          "t",
+          "dup"
+        ],
+        [
+          "t",
+          "dup"
+        ],
+        [
+          "p",
+          ""
+        ]
+      ],
+      "content": "héllo \"nostr\"\n🌰\t\\ done",
+      "sig": "d193fe86340926b0f27cdd4c48e8799874f1dbb43b906438d17d046b9b6dcc59f3a07dafa0216ea71ca1f55f6a1d4fd56d93755b804a8e6683561bab10aafcc0"
+    }
+  ],
+  "requests": [],
+  "publications": [
+    {
+      "fixture": 0,
+      "actions": [
+        {
+          "after_ms": 0,
+          "type": "ok",
+          "accepted": true,
+          "message": ""
+        }
+      ]
+    }
+  ]
+}
