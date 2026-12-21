@@ -1,7 +1,7 @@
 # Publish pre-signed events
 
 ```sh
-applecider-cli publish --timeout-ms 700 ws://127.0.0.1:7777/ < signed-event.json
+kili publish --timeout-ms 700 ws://127.0.0.1:7777/ < signed-event.json
 ```
 
 Stdin contains one signed Nostr event object. CLI waits through EOF before

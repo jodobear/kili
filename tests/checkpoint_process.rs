@@ -22,7 +22,7 @@ fn event() -> Value {
     .clone()
 }
 fn command(url: &str, author: &str) -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_applecider-cli"));
+    let mut c = Command::new(env!("CARGO_BIN_EXE_kili"));
     c.args([
         "req",
         "--live",
@@ -283,7 +283,7 @@ async fn checkpoint_restart_filters_sightings_failures_and_no_grant_resurrection
     // A restored file is not enough to construct an execution grant.
     let no_grant = timeout(
         Duration::from_secs(3),
-        Command::new(env!("CARGO_BIN_EXE_applecider-cli"))
+        Command::new(env!("CARGO_BIN_EXE_kili"))
             .args(["req", "--live", "--checkpoint-in", path])
             .output(),
     )
@@ -292,7 +292,7 @@ async fn checkpoint_restart_filters_sightings_failures_and_no_grant_resurrection
     .unwrap();
     assert_eq!(no_grant.status.code(), Some(2));
     for verb in ["req", "publish"] {
-        let out = Command::new(env!("CARGO_BIN_EXE_applecider-cli"))
+        let out = Command::new(env!("CARGO_BIN_EXE_kili"))
             .args([verb, "--checkpoint-in", path])
             .output()
             .await

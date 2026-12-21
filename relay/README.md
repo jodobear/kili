@@ -4,14 +4,14 @@ From the repository root, start one relay and keep stdin open.
 
 ```sh
 cargo build --locked --offline
-target/debug/applecider-cli serve --scenario relay/scenarios/read.json
+target/debug/kili serve --scenario relay/scenarios/read.json
 ```
 
 Copy the full `url` from the first JSONL record, including the trailing slash.
 In a second terminal, substitute it for `$URL`.
 
 ```sh
-target/debug/applecider-cli req \
+target/debug/kili req \
   --author 385c3a6ec0b9d57a4330dbd6284989be5bd00e41c535f9ca39b6ae7c521b81cd \
   --kind 1 --limit 10 --timeout-ms 3000 "$URL"
 ```

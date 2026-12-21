@@ -60,7 +60,7 @@ version = identity[len(prefix):]
 
 # Let Cargo apply the same target settings as the test and build commands.
 tree = cargo("tree", "--color", "never", "--edges", "normal", "--prefix", "depth", "--depth", "1")
-root = rf"0applecider-cli v\S+ \({re.escape(str(Path.cwd()))}\)"
+root = rf"0kili v\S+ \({re.escape(str(Path.cwd()))}\)"
 if not tree or not re.fullmatch(root, tree[0]) or any(not line.startswith("1") for line in tree[1:]):
     raise SystemExit(f"Unexpected CLI root or tree depth: {tree}")
 direct = [line for line in tree[1:] if line.startswith("1applecider ")]
@@ -75,7 +75,7 @@ done
 cargo test --locked --offline --lib | tee "$work/results-relay"
 grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$work/results-relay" ||
   { echo "No relay library tests passed" >&2; exit 1; }
-cargo test --locked --offline --bin applecider-cli | tee "$work/results-unit"
+cargo test --locked --offline --bin kili | tee "$work/results-unit"
 grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$work/results-unit" ||
   { echo "No unit tests passed" >&2; exit 1; }
 # Run deferred processes serially, then check the frozen default binary.

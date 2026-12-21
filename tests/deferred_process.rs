@@ -23,7 +23,7 @@ fn event() -> Value {
     .clone()
 }
 fn command(args: &[String]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_applecider-cli"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_kili"));
     command
         .args(args)
         .stdin(Stdio::piped())
@@ -211,7 +211,7 @@ async fn broken_request_pipe_consumes_without_terminal_record_or_contact() {
     let out = finish(child).await;
     assert_eq!(out.status.code(), Some(1));
     drop(startup);
-    assert_eq!(out.stderr, b"applecider-cli: schedule storage-failed\n");
+    assert_eq!(out.stderr, b"kili: schedule storage-failed\n");
     let row = job.row("show", 0).await;
     assert_eq!(row["state"], "consumed");
     assert_eq!(row["signer"], "failed");
@@ -380,7 +380,7 @@ async fn partial_request_timeout_closes_stdout_without_terminal_append() {
     // Trusted test host reduces its own child's output pipe before exec.
     // No helper remains, no signer starts, no product fault option exists.
     let mut cmd = Command::new("python3");
-    cmd.args(["-B","-c","import fcntl,os,sys; assert fcntl.fcntl(1,fcntl.F_SETPIPE_SZ,4096)==4096; os.execv(sys.argv[1],sys.argv[1:])",env!("CARGO_BIN_EXE_applecider-cli")]).args(&args)
+    cmd.args(["-B","-c","import fcntl,os,sys; assert fcntl.fcntl(1,fcntl.F_SETPIPE_SZ,4096)==4096; os.execv(sys.argv[1],sys.argv[1:])",env!("CARGO_BIN_EXE_kili")]).args(&args)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     let (mut child, startup) = cmd.guarded_spawn().await.unwrap();
     let mut stdout = child.stdout.take().unwrap();
@@ -391,7 +391,7 @@ async fn partial_request_timeout_closes_stdout_without_terminal_append() {
     let out = tokio::select! {_ = peer.accept()=>panic!("contact during blocked request"),out=finish(child)=>out};
     drop(input);
     assert_eq!(out.status.code(), Some(1));
-    assert_eq!(out.stderr, b"applecider-cli: schedule signer-timeout\n");
+    assert_eq!(out.stderr, b"kili: schedule signer-timeout\n");
     let mut bytes = first.to_vec();
     tokio::time::timeout(Duration::from_secs(2), stdout.read_to_end(&mut bytes))
         .await

@@ -53,7 +53,7 @@ fn script(requests: Value) -> Value {
   json!({"mode":"ordered_reads","fixtures":example()["fixtures"],"requests":requests})
 }
 fn command(input: &Input) -> Command {
-  let mut cmd = Command::new(env!("CARGO_BIN_EXE_applecider-cli"));
+  let mut cmd = Command::new(env!("CARGO_BIN_EXE_kili"));
   cmd
     .arg("serve")
     .arg("--scenario")
@@ -961,10 +961,7 @@ async fn raw_duplicate_filters_fail_before_ready() {
       .unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
-    assert_eq!(
-      output.stderr,
-      b"applecider-cli: serve: invalid scenario JSON\n"
-    );
+    assert_eq!(output.stderr, b"kili: serve: invalid scenario JSON\n");
   }
 }
 
@@ -995,7 +992,7 @@ async fn raw_duplicate_wire_filters_fail_without_delivery() {
       .unwrap()
       .unwrap();
     let (records, stderr) = protocol_rejection(relay, &mut socket).await;
-    assert_eq!(stderr, "applecider-cli: serve: invalid client JSON\n");
+    assert_eq!(stderr, "kili: serve: invalid client JSON\n");
     let shutdown = records.last().unwrap();
     assert_eq!(shutdown["requests"], 0);
     assert_eq!(shutdown["events"], 0);
@@ -1086,7 +1083,7 @@ async fn invalid_serve_arguments_fail_before_ready() {
       "0.0.0.0",
     ],
   ] {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_applecider-cli"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_kili"));
     command
       .arg("serve")
       .args(args)
@@ -1118,8 +1115,5 @@ async fn failed_ready_write_exits_with_stdin_open() {
     .expect("ready write failed with stdin open")
     .unwrap();
   assert_eq!(output.status.code(), Some(2));
-  assert_eq!(
-    output.stderr,
-    b"applecider-cli: serve: stdout unavailable\n"
-  );
+  assert_eq!(output.stderr, b"kili: serve: stdout unavailable\n");
 }

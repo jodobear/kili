@@ -1,17 +1,20 @@
-# applecider-cli
+# Kili
 
 Finite/live verified Nostr requests and pre-signed event publication through public Applecider SDK APIs.
 Client commands use explicit loopback peers. [Scripted relay](relay/README.md) runs on localhost. `verify` works offline.
 
 ```sh
 cargo build --locked --offline
-target/debug/applecider-cli --help
-target/debug/applecider-cli serve --help
-target/debug/applecider-cli req --help
-target/debug/applecider-cli req \
+target/debug/kili --help
+target/debug/kili serve --help
+target/debug/kili req --help
+target/debug/kili req \
   --author 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798 \
   --kind 1 --limit 20 --timeout-ms 1000 ws://127.0.0.1:7777/
 ```
+
+Upgrading from `applecider-cli`? Use `kili` in scripts, Cargo commands and binary paths.
+Diagnostics now start with `kili:`. JSONL, checkpoints and scheduled jobs keep their formats.
 
 Offline builds need cached dependencies. Initial cache setup: `cargo fetch --locked`.
 Example needs an independently started loopback Nostr relay.

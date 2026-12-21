@@ -53,7 +53,7 @@ impl Drop for Scratch {
     }
 }
 fn command(args: &[&str]) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_applecider-cli"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_kili"));
     cmd.args(args)
         .env_remove("RUST_LOG")
         .stdin(Stdio::piped())
@@ -719,7 +719,7 @@ async fn sigint_before_eof_leaves_no_job() {
         serde_json::from_slice::<Value>(&out.stdout).unwrap(),
         json!({"type":"schedule", "action":"create", "error":"storage-failed"})
     );
-    assert_eq!(out.stderr, b"applecider-cli: schedule storage-failed\n");
+    assert_eq!(out.stderr, b"kili: schedule storage-failed\n");
     assert!(!PathBuf::from(&job).exists());
     assert_eq!(fs::read_dir(&scratch.0).unwrap().count(), 0);
     drop(writer);

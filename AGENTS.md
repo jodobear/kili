@@ -1,4 +1,4 @@
-# Working on applecider-cli
+# Working on Kili
 
 Use Applecider's [incremental delivery](https://github.com/jodobear/rustic-applesauce/blob/master/docs/PRODUCT.md#incremental-delivery), [review](https://github.com/jodobear/rustic-applesauce/blob/master/CONTRIBUTING.md#review), [checks](https://github.com/jodobear/rustic-applesauce/blob/master/CONTRIBUTING.md#checks) and [evidence](https://github.com/jodobear/rustic-applesauce/blob/master/CONTRIBUTING.md#evidence-and-links) rules.
 

@@ -65,13 +65,13 @@ if args == ['pkgid', '--locked', '--offline', 'applecider']:
  label = 'resolution'
 elif args == ['tree', '--locked', '--offline', '--color', 'never', '--edges', 'normal', '--prefix', 'depth', '--depth', '1']:
  label = 'tree'
-elif args == ['build', '--locked', '--offline', '--bin', 'applecider-cli', '--target-dir', str(target), '--message-format=json']:
+elif args == ['build', '--locked', '--offline', '--bin', 'kili', '--target-dir', str(target), '--message-format=json']:
  label = 'build'
 elif args == base+['--all-targets', '--', '--test-threads=1']:
  label = 'native'
 elif args == base+['--lib']:
  label = 'relay-lib'
-elif args == base+['--bin', 'applecider-cli']:
+elif args == base+['--bin', 'kili']:
  label = 'unit'
 elif args == base+['--test', 'deferred_process', '--', '--test-threads=1']:
  label = 'deferred_process'
@@ -92,8 +92,8 @@ if label == 'resolution':
  if mode == 'wrong-resolution': sdk = Path('/wrong')
  print(f'path+{sdk.as_uri()}#applecider@0.1.0')
 elif label == 'tree':
- app = f'0applecider-cli v0.1.0 ({root})'
- if mode == 'wrong-root-path': app = '0applecider-cli v0.1.0 (/wrong)'
+ app = f'0kili v0.1.0 ({root})'
+ if mode == 'wrong-root-path': app = '0kili v0.1.0 (/wrong)'
  if mode == 'wrong-root': app = f'0other v0.1.0 ({root})'
  print(app)
  if mode == 'extra-root': print(app)
@@ -107,16 +107,16 @@ elif label == 'build':
  if not target.is_relative_to(parent) or target.exists() or target == Path(os.environ['CALLER_TARGET']):
   raise SystemExit('Build target must be fresh and private')
  nested = bool(os.environ.get('CARGO_BUILD_TARGET')) or mode == 'custom-config'
- binary = target/('custom-triple/debug/applecider-cli' if nested else 'debug/applecider-cli')
+ binary = target/('custom-triple/debug/kili' if nested else 'debug/kili')
  binary.parent.mkdir(parents=True)
  binary.write_text('default binary for '+str(root))
  binary.chmod(0o755)
- record = {'reason':'compiler-artifact','target':{'name':'applecider-cli','kind':['bin']},
+ record = {'reason':'compiler-artifact','target':{'name':'kili','kind':['bin']},
            'profile':{'test':False},'fresh':False,'executable':str(binary)}
  if mode == 'stale-binary': record['fresh'] = True
  if mode == 'missing-binary': binary.unlink()
  if mode == 'no-executable': record['executable'] = None
- if mode == 'outside-artifact': record['executable'] = str(Path(os.environ['CALLER_TARGET'])/'debug/applecider-cli')
+ if mode == 'outside-artifact': record['executable'] = str(Path(os.environ['CALLER_TARGET'])/'debug/kili')
  if mode == 'script-output': print('invalid build JSON')
  elif mode != 'no-artifact':
   print(json.dumps(record))
@@ -131,7 +131,7 @@ else:
   if not jobs.is_relative_to(parent) or stat.S_IMODE(jobs.stat().st_mode) != 0o700 or list(jobs.iterdir()):
    raise SystemExit('Expected empty private test root')
   # Cargo test can replace package binaries during compilation, including --list.
-  for original in target.rglob('applecider-cli'):
+  for original in target.rglob('kili'):
    original.write_text('overwritten by test compilation')
   if mode == 'overwrite-copy': binary.write_text('tampered copy')
  if label.startswith('g4'):
@@ -206,7 +206,7 @@ class ReplayControls(unittest.TestCase):
             with tarfile.open(work/'sdk.tar', 'w') as archive:
                 archive.add(sdk/'Cargo.toml', arcname='Cargo.toml')
             caller = work/'caller-target'
-            sentinel = caller/'debug/applecider-cli'
+            sentinel = caller/'debug/kili'
             sentinel.parent.mkdir(parents=True)
             sentinel.write_text('caller artifact, preserve')
             sentinel.chmod(0o755)

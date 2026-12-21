@@ -41,6 +41,6 @@ jobs:
       - run: cargo test --locked --offline --all-targets
       - run: cargo build --locked --offline
       - name: Check independent schedule host authorization
-        run: CLI_UNDER_TEST="$PWD/target/debug/applecider-cli" python3 -B dev/test-schedule-host.py
+        run: CLI_UNDER_TEST="$PWD/target/debug/kili" python3 -B dev/test-schedule-host.py
       - name: Check frozen G4 against default CLI
         run: dev/check-g4-suite

@@ -1198,10 +1198,7 @@ async fn g4_private_permission_refusal_precedes_request() {
 }
 
 fn g4_error(out: Output, exit: i32, code: &str) {
-    assert_eq!(
-        out.stderr,
-        format!("applecider-cli: schedule {code}\n").as_bytes()
-    );
+    assert_eq!(out.stderr, format!("kili: schedule {code}\n").as_bytes());
     error(out, exit, code);
 }
 #[tokio::test]

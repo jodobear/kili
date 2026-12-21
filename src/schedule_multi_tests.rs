@@ -1004,7 +1004,7 @@ async fn terminal_fresh(t: &Trial, mode: &str, expected_exit: i32) -> Value {
         if mode == "show" {
             Vec::new()
         } else {
-            b"applecider-cli: schedule already-attempted\n".to_vec()
+            b"kili: schedule already-attempted\n".to_vec()
         }
     );
     row

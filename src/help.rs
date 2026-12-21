@@ -1,4 +1,4 @@
-pub const MAIN: &str = r#"applecider-cli <command> [options]
+pub const MAIN: &str = r#"kili <command> [options]
 
 Commands:
   req       Read verified kind-1 notes from explicit loopback relays.
@@ -8,11 +8,11 @@ Commands:
   schedule  Store, inspect, cancel or run a Linux publication job.
 
 Help:
-  applecider-cli req --help
-  applecider-cli verify --help
-  applecider-cli publish --help
-  applecider-cli schedule --help
-  applecider-cli serve --help
+  kili req --help
+  kili verify --help
+  kili publish --help
+  kili schedule --help
+  kili serve --help
 
 Read and publish commands require 1 to 8 explicit loopback ws:// URLs. No default relays,
 redirects, keys or signing. JSONL results go to stdout, diagnostics to stderr.
@@ -20,13 +20,13 @@ Check exit status as well as results. Unknown publication outcomes never permit
 automatic retry. Stored jobs and checkpoints grant no execution permission.
 
 Example, with a caller-supplied signed event file:
-  applecider-cli verify < signed-event.json
+  kili verify < signed-event.json
 
 Use --help or -h for this index. Command help lists limits and exit status.
 "#;
 
 const SERVE: &str = r#"Usage:
-  applecider-cli serve --scenario PATH
+  kili serve --scenario PATH
 
 Inputs and limits:
   One JSON script up to 1 MiB. Validate signed fixtures before binding.
@@ -36,7 +36,7 @@ Inputs and limits:
   Each process has independent state. See relay/README.md for script modes.
 
 Examples:
-  applecider-cli serve --scenario relay/scenarios/read.json
+  kili serve --scenario relay/scenarios/read.json
 
 Exit status:
   0: clean shutdown. JSONL records go to stdout.
@@ -44,7 +44,7 @@ Exit status:
 "#;
 
 const REQ: &str = r#"Usage:
-  applecider-cli req [--live] --author HEX --kind 1 --limit N --timeout-ms MS URL [URL ...]
+  kili req [--live] --author HEX --kind 1 --limit N --timeout-ms MS URL [URL ...]
   Add --checkpoint-in FILE and/or --checkpoint-out FILE only with Unix --live.
 
 Inputs and limits:
@@ -76,9 +76,9 @@ Examples:
   First command is finite. For live commands, keep stdin open, then type stop.
   Run in a trusted private directory. First live command creates cache-a;
   second restores it and saves to fresh cache-b. Neither command grants permission.
-  applecider-cli req --author "$AUTHOR" --kind 1 --limit 20 --timeout-ms 1000 "$RELAY"
-  applecider-cli req --live --checkpoint-out cache-a --author "$AUTHOR" --kind 1 --limit 20 --timeout-ms 1000 "$RELAY"
-  applecider-cli req --live --checkpoint-in cache-a --checkpoint-out cache-b --author "$AUTHOR" --kind 1 --limit 20 --timeout-ms 1000 "$RELAY"
+  kili req --author "$AUTHOR" --kind 1 --limit 20 --timeout-ms 1000 "$RELAY"
+  kili req --live --checkpoint-out cache-a --author "$AUTHOR" --kind 1 --limit 20 --timeout-ms 1000 "$RELAY"
+  kili req --live --checkpoint-in cache-a --checkpoint-out cache-b --author "$AUTHOR" --kind 1 --limit 20 --timeout-ms 1000 "$RELAY"
 
 Exit status:
   0: clean EOSE for finite, clean sources and successful save on live stop.
@@ -89,7 +89,7 @@ Exit status:
 "#;
 
 const VERIFY: &str = r#"Usage:
-  applecider-cli verify [--jsonl]
+  kili verify [--jsonl]
 
 Inputs and limits:
   Offline. No relay access, keys or signing. Read signed events from stdin.
@@ -108,8 +108,8 @@ Results:
 
 Examples:
   Supply signed-event.json and LF-delimited signed-events.jsonl yourself.
-  applecider-cli verify < signed-event.json
-  applecider-cli verify --jsonl < signed-events.jsonl
+  kili verify < signed-event.json
+  kili verify --jsonl < signed-events.jsonl
 
 Exit status:
   0: every record valid and output completed.
@@ -118,7 +118,7 @@ Exit status:
 "#;
 
 const PUBLISH: &str = r#"Usage:
-  applecider-cli publish --timeout-ms MS URL [URL ...]
+  kili publish --timeout-ms MS URL [URL ...]
 
 Inputs and limits:
   One pre-signed event on stdin through EOF. No keys or signing.
@@ -138,7 +138,7 @@ Results:
 
 Examples:
   Set RELAY to an owned loopback destination. Supply a pre-signed event file.
-  applecider-cli publish --timeout-ms 1000 "$RELAY" < signed-event.json
+  kili publish --timeout-ms 1000 "$RELAY" < signed-event.json
 
 Exit status:
   0: all destinations accepted and output/cleanup succeeded.
@@ -147,10 +147,10 @@ Exit status:
 "#;
 
 const SCHEDULE: &str = r#"Usage:
-  applecider-cli schedule create --job PATH --due UNIX_SECONDS --expires UNIX_SECONDS URL [URL ...]
-  applecider-cli schedule show --job PATH
-  applecider-cli schedule cancel --job PATH
-  applecider-cli schedule run --job PATH --allow-id ID --timeout-ms MS URL [URL ...]
+  kili schedule create --job PATH --due UNIX_SECONDS --expires UNIX_SECONDS URL [URL ...]
+  kili schedule show --job PATH
+  kili schedule cancel --job PATH
+  kili schedule run --job PATH --allow-id ID --timeout-ms MS URL [URL ...]
 
 Inputs and limits:
   Linux only. Existing trusted private parent, absent child job path for create.
@@ -184,10 +184,10 @@ Examples:
   Supply signed-event.json and RELAY. First three commands store, inspect, cancel
   an intentionally expired example. For run, host must separately prepare jobs/ready
   with a current window and authorize APPROVED_ID and the complete ordered RELAY list.
-  applecider-cli schedule create --job jobs/note --due 1 --expires 2 "$RELAY" < signed-event.json
-  applecider-cli schedule show --job jobs/note
-  applecider-cli schedule cancel --job jobs/note
-  applecider-cli schedule run --job jobs/ready --allow-id "$APPROVED_ID" --timeout-ms 1000 "$RELAY"
+  kili schedule create --job jobs/note --due 1 --expires 2 "$RELAY" < signed-event.json
+  kili schedule show --job jobs/note
+  kili schedule cancel --job jobs/note
+  kili schedule run --job jobs/ready --allow-id "$APPROVED_ID" --timeout-ms 1000 "$RELAY"
 
 Exit status:
   JSONL results go to stdout, diagnostics to stderr. Check error and state fields.

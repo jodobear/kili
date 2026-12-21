@@ -1028,7 +1028,7 @@ async fn fresh_status(path: &Path, mode: &str, expected_exit: i32) -> Value {
     assert_eq!(rows.len(), 1, "full recovery stdout: {text}");
     let row = rows.pop().unwrap();
     let diagnostic = if let Some(code) = row["error"].as_str() {
-        format!("applecider-cli: schedule {code}\n")
+        format!("kili: schedule {code}\n")
     } else {
         String::new()
     };

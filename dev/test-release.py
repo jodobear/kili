@@ -9,12 +9,14 @@ import subprocess
 import textwrap
 from pathlib import Path
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('release', Path(__file__).resolve().with_name('release.py'))
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
+PACKAGE = tomllib.loads((Path(spec.origin).parent.parent / 'Cargo.toml').read_text())['package']['name']
 
 
 class ReleaseTests(unittest.TestCase):
@@ -93,7 +95,7 @@ class PreparationTests(unittest.TestCase):
         self.previous = Path.cwd()
         os.chdir(self.root)
         self.addCleanup(os.chdir, self.previous)
-        self.package = 'applecider' if 'rustic-applesauce' in str(Path(spec.origin).resolve()) else 'applecider-cli'
+        self.package = PACKAGE
         self.host = 'x86_64-unknown-linux-gnu'
         self.commands = []
         (self.root / 'Cargo.toml').write_text(
@@ -151,6 +153,7 @@ class PreparationTests(unittest.TestCase):
         output = self.root / 'out'
         release.prepare('0.1.0', output)
         identity = json.loads((output / 'release.json').read_text())
+        self.assertEqual(identity['package'], 'kili')
         self.assertEqual(identity['commit'], 'b' * 40)
         self.assertEqual(identity['version'], '0.1.0')
         self.assertEqual(identity['sdk_commit'], ('b' if self.package == 'applecider' else 'a') * 40)
@@ -204,7 +207,7 @@ class CargoPreparationTests(unittest.TestCase):
     """Run the CLI against tiny committed crates, local Git SDK, and real Cargo."""
     def test_real_cargo_preparation_and_preflight(self):
         helper = Path(spec.origin).resolve()
-        library = 'rustic-applesauce' in str(helper)
+        library = PACKAGE == 'applecider'
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             sdk = root / 'sdk'

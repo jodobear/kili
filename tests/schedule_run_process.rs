@@ -27,7 +27,7 @@ fn event() -> Value {
     .clone()
 }
 fn command(args: &[&str]) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_applecider-cli"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_kili"));
     cmd.args(args)
         .env_remove("RUST_LOG")
         .stdin(Stdio::piped())

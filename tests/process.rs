@@ -24,7 +24,7 @@ fn args(urls: &[String], limit: usize) -> Vec<String> {
     a
 }
 fn command(a: &[String]) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_applecider-cli"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_kili"));
     cmd.args(a)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -427,7 +427,7 @@ async fn invalid_utf8_argument_is_usage_without_contact() {
     assert!(out.stdout.is_empty());
     assert_eq!(
         String::from_utf8(out.stderr).unwrap(),
-        "applecider-cli: arguments must be valid UTF-8\n"
+        "kili: arguments must be valid UTF-8\n"
     );
     assert!(
         timeout(Duration::from_millis(50), listener.accept())

@@ -919,7 +919,7 @@ pub async fn execute(args: Vec<String>) -> i32 {
             (row, code)
         }
         Err(error) => {
-            crate::diagnostic(format_args!("applecider-cli: schedule {error}"));
+            crate::diagnostic(format_args!("kili: schedule {error}"));
             let code = if matches!(
                 error,
                 "invalid-arguments"
