@@ -30,6 +30,17 @@ public API map and compatibility scope.
 [Checks](docs/testing.md) covers process tests and downstream SDK replay.
 [Development rules](AGENTS.md).
 
+Use `kili draft reply --help` for marked replies, reactions and reposts.
+Supply signed files and an explicit author and timestamp. Reply drafts name the
+root and immediate parent. Only explicit mentions and those authors receive
+notification tags. A parent's marked root is a signed claim. To check the
+parent chain against verified rows, use `kili thread inspect --help`.
+Missing parents remain unresolved. Neither command contacts a relay.
+
+Typed drafts check the 65536-byte signed EVENT budget before output. Scheduling
+also limits stdin to 65536 bytes. Escaped control characters can make a JSONL
+draft exceed the input limit even if the signed frame would fit.
+
 Linux [scheduled publication](docs/schedule.md) supports explicit create/show/cancel/run
 with durable private storage. Jobs contain a verified pre-signed event or an unsigned
 intent created with `--mode sign-later`. Stored intent grants no execution permission.
