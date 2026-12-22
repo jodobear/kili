@@ -3,6 +3,7 @@ mod args;
 mod checkpoint;
 mod clock;
 mod event;
+mod finite;
 mod help;
 mod live;
 mod offline;
@@ -110,9 +111,16 @@ async fn run(args: args::Args) -> Result<bool, Error> {
     let mut clean = !retention_uncertain;
     let stdout = io::stdout();
     let mut out = stdout.lock();
-    for row in store
-        .timeline(&args.filter, Capacity::new(args.limit)?)
-        .events
+    let selected = finite::select(&store, &args)?;
+    if args.selection == args::Selection::Count {
+        record(
+            &mut out,
+            json!({"type":"count", "count":selected.len(), "limit":args.limit, "coverage":"unknown"}),
+        )?;
+    }
+    for row in selected
+        .into_iter()
+        .filter(|_| args.selection != args::Selection::Count)
     {
         let event = row.as_event();
         let sources: Vec<_> = store
@@ -230,6 +238,17 @@ async fn main() {
             }
         }
         Ok(Some(args::Command::Offline(args))) => offline::execute(args).await,
+        Ok(Some(args::Command::Filter(filter))) => match live::write(
+            serde_json::to_value(filter).expect("Filter serialization is infallible"),
+        )
+        .await
+        {
+            Ok(()) => 0,
+            Err(e) => {
+                diagnostic(format_args!("kili: {e:?}"));
+                1
+            }
+        },
         Ok(Some(args::Command::Verify { jsonl })) => verify::execute(jsonl).await,
         Ok(Some(args::Command::Request(args))) if args.publish => publish::execute(*args).await,
         Ok(Some(args::Command::Request(args))) => match run(*args).await {

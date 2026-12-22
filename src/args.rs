@@ -6,10 +6,19 @@ pub enum Command {
     Schedule(Vec<String>),
     Serve(std::path::PathBuf),
     Request(Box<Args>),
+    Filter(Box<Filter>),
     Verify { jsonl: bool },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Selection {
+    Events,
+    Count,
+    Profile,
+}
+
 pub struct Args {
+    pub selection: Selection,
     pub live: bool,
     pub publish: bool,
     pub filter: Filter,
@@ -50,6 +59,12 @@ impl Args {
         }
         if args.first().map(String::as_str) == Some("schedule") {
             return Ok(Some(Command::Schedule(args.into_iter().skip(1).collect())));
+        }
+        if matches!(
+            args.first().map(String::as_str),
+            Some("filter" | "fetch" | "count" | "profile")
+        ) {
+            return crate::finite::parse(args).map(Some);
         }
         let publish = args.first().map(String::as_str) == Some("publish");
         if !publish && args.first().map(String::as_str) != Some("req") {
@@ -113,6 +128,7 @@ impl Args {
         }
         if publish {
             return Ok(Some(Command::Request(Box::new(Self {
+                selection: Selection::Events,
                 live: false,
                 publish,
                 filter: Filter::default(),
@@ -123,31 +139,13 @@ impl Args {
                 checkpoint_out: None,
             }))));
         }
-        let author = author.ok_or("--author required")?;
-        if author.len() != 64
-            || !author
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
-            return Err("author must be 64 lowercase hex digits");
-        }
-        let kind = kind.ok_or("--kind required")?;
-        if kind.is_empty() || !kind.bytes().all(|b| b.is_ascii_digit()) {
-            return Err("kind must be decimal 0..=65535");
-        }
-        let kind = kind
-            .parse::<u16>()
-            .map_err(|_| "kind must be decimal 0..=65535")?;
-        let limit = number(&limit.ok_or("--limit required")?, 1000)? as usize;
+        let filter = selector(author, kind, limit)?;
+        let limit = filter.limit.expect("selector supplies a limit");
         Ok(Some(Command::Request(Box::new(Self {
+            selection: Selection::Events,
             live,
             publish,
-            filter: Filter {
-                authors: Some(vec![author]),
-                kinds: Some(vec![u64::from(kind)]),
-                limit: Some(limit),
-                ..Default::default()
-            },
+            filter,
             limit,
             timeout,
             urls,
@@ -157,7 +155,36 @@ impl Args {
     }
 }
 
-fn number(s: &str, max: u64) -> Result<u64, &'static str> {
+pub(crate) fn selector(
+    author: Option<String>,
+    kind: Option<String>,
+    limit: Option<String>,
+) -> Result<Filter, &'static str> {
+    let author = author.ok_or("--author required")?;
+    if author.len() != 64
+        || !author
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err("author must be 64 lowercase hex digits");
+    }
+    let kind = kind.ok_or("--kind required")?;
+    if kind.is_empty() || !kind.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("kind must be decimal 0..=65535");
+    }
+    let kind = kind
+        .parse::<u16>()
+        .map_err(|_| "kind must be decimal 0..=65535")?;
+    let limit = number(&limit.ok_or("--limit required")?, 1000)? as usize;
+    Ok(Filter {
+        authors: Some(vec![author]),
+        kinds: Some(vec![u64::from(kind)]),
+        limit: Some(limit),
+        ..Default::default()
+    })
+}
+
+pub(crate) fn number(s: &str, max: u64) -> Result<u64, &'static str> {
     if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
         return Err("expected positive decimal integer");
     }
