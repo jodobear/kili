@@ -21,6 +21,7 @@ pub(crate) fn parse(input: Vec<String>) -> Result<Command, &'static str> {
     let (mut author, mut kind, mut limit, mut timeout, mut since, mut until) =
         (None, None, None, None, None, None);
     let mut tag = None;
+    let mut replies_to = None;
     let mut relays = Destinations::default();
     let mut it = input.iter().skip(1);
     while let Some(arg) = it.next() {
@@ -53,6 +54,7 @@ pub(crate) fn parse(input: Vec<String>) -> Result<Command, &'static str> {
             return Err("filter does not accept timeout or URLs");
         }
         let slot = match arg.as_str() {
+            "--replies-to" if verb == "fetch" => Some(&mut replies_to),
             "--author" => Some(&mut author),
             "--kind" => Some(&mut kind),
             "--limit" => Some(&mut limit),
@@ -76,11 +78,27 @@ pub(crate) fn parse(input: Vec<String>) -> Result<Command, &'static str> {
             relays.loopback(arg)?;
         }
     }
-    let mut filter = args::selector(
-        author,
-        if profile { Some("0".into()) } else { kind },
-        if profile { Some("1".into()) } else { limit },
-    )?;
+    let mut filter = if let Some(root) = replies_to {
+        if author.is_some() || kind.is_some() || tag.is_some() || since.is_some() || until.is_some()
+        {
+            return Err("--replies-to cannot combine with other selectors");
+        }
+        if !args::lowercase_hex_32(&root) {
+            return Err("--replies-to requires a 64-digit lowercase hex event ID");
+        }
+        applecider::Filter {
+            kinds: Some(vec![1]),
+            limit: Some(args::read_limit(limit)?),
+            tags: [("#e".into(), vec![root])].into(),
+            ..Default::default()
+        }
+    } else {
+        args::selector(
+            author,
+            if profile { Some("0".into()) } else { kind },
+            if profile { Some("1".into()) } else { limit },
+        )?
+    };
     filter.since = since.as_deref().map(timestamp).transpose()?;
     filter.until = until.as_deref().map(timestamp).transpose()?;
     if matches!((filter.since,filter.until),(Some(s),Some(u)) if s>u) {
@@ -202,6 +220,34 @@ mod tests {
                 assert_eq!(Args::parse(many.clone()).is_ok(), i < 8);
             }
         }
+    }
+    #[test]
+    fn replies_to_keeps_public_scope_and_requires_fetch() {
+        let mut input = words(&[
+            "fetch",
+            "--public-read",
+            "wss://first.example.org/",
+            "--limit",
+            "7",
+            "--timeout-ms",
+            "300",
+            "--replies-to",
+            A,
+        ]);
+        let Some(Command::Request(args)) = Args::parse(input.clone()).unwrap() else {
+            panic!()
+        };
+        assert!(args.public_read);
+        assert_eq!(args.urls, ["wss://first.example.org/"]);
+        assert_eq!(
+            serde_json::to_value(args.filter).unwrap(),
+            json!({"kinds":[1], "#e":[A], "limit":7})
+        );
+        for verb in ["count", "req", "profile", "publish"] {
+            input[0] = verb.into();
+            assert!(Args::parse(input.clone()).is_err());
+        }
+        assert!(filter(&["--replies-to", A]).is_err());
     }
     fn filter(extra: &[&str]) -> Result<applecider::Filter, &'static str> {
         let mut a = words(&["filter", "--author", A, "--kind", "30023", "--limit", "2"]);
