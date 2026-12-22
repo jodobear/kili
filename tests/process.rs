@@ -523,3 +523,7 @@ async fn failed_stderr_keeps_clean_and_partial_jsonl() {
         }
     }
 }
+
+#[cfg(unix)]
+#[path = "support/finite.rs"]
+mod finite;

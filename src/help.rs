@@ -2,6 +2,10 @@ pub const MAIN: &str = r#"kili <command> [options]
 
 Commands:
   req       Read verified events from explicit loopback relays.
+  filter    Print an offline finite JSON filter.
+  fetch     Fetch verified events with time/tag selectors.
+  count     Count distinct selected IDs, not historical coverage.
+  profile   Read the current verified profile and its sightings.
   verify    Verify signed events offline from stdin.
   id        Convert and inspect public identifiers offline.
   draft     Prepare an unsigned event from bounded stdin content.
@@ -10,11 +14,7 @@ Commands:
   schedule  Store, inspect, cancel or run a Linux publication job.
 
 Help:
-  kili req --help
-  kili verify --help
-  kili publish --help
-  kili schedule --help
-  kili serve --help
+  kili COMMAND --help
 
 Read and publish commands require 1 to 8 explicit loopback ws:// URLs. No default relays,
 redirects, keys or signing. JSONL results go to stdout, diagnostics to stderr.
@@ -202,6 +202,10 @@ Exit status:
 pub fn command(args: &[String]) -> Option<&'static str> {
     match args {
         [name, flag] if flag == "--help" => match name.as_str() {
+            "filter" => Some(FILTER),
+            "fetch" => Some(FETCH),
+            "count" => Some(COUNT),
+            "profile" => Some(PROFILE),
             "id" => Some(ID),
             "draft" => Some(DRAFT),
             "serve" => Some(SERVE),
@@ -257,4 +261,95 @@ Examples:
 
 Exit status:
   0: success. 2: invalid input. 1: output failure. Diagnostics go to stderr.
+"#;
+
+const FILTER: &str = r#"Usage:
+  kili filter --author HEX --kind KIND --limit N [--since SEC] [--until SEC] [--tag NAME VALUE]
+
+Inputs and limits:
+  Author is 64 lowercase hex digits; kind 0..=65535; limit 1..=1000.
+  Since/until are inclusive unsigned 64-bit seconds; inverted intervals refuse.
+  At most one --tag: one ASCII letter, one literal value up to 255 UTF-8 bytes.
+  Empty d is valid; commas never split values.
+  Offline JSON only; no timeout, URLs, connections or grants.
+
+Results:
+  One JSON filter, without an envelope. Use the same selectors for fetch/count.
+
+Examples:
+  kili filter --author "$AUTHOR" --kind 30023 --limit 2 --since 0 --until 1700003215 --tag d article-one
+
+Exit status:
+  0: output written. 1: output failure. 2: invalid arguments.
+  Stdout carries data; stderr carries diagnostics. Invalid input fails before contact.
+"#;
+
+const FETCH: &str = r#"Usage:
+  kili fetch --author HEX --kind KIND --limit N [--since SEC] [--until SEC] [--tag NAME VALUE] --timeout-ms MS URL [URL ...]
+
+Inputs and limits:
+  Author is 64 lowercase hex digits; kind 0..=65535; limit 1..=1000.
+  Since/until are inclusive unsigned 64-bit seconds; inverted intervals refuse.
+  At most one --tag: one ASCII letter, one literal value up to 255 UTF-8 bytes.
+  Empty d is valid; commas never split values.
+  MS: 1..=60000. Supply 1 to 8 distinct explicit numeric-loopback ws:// URLs.
+  No DNS, TLS, hints, checkpoints, implicit relays or retries.
+
+Results:
+  Existing event JSONL then ordered per-source relay evidence. Coverage stays unknown.
+
+Examples:
+  kili fetch --author "$AUTHOR" --kind 30023 --limit 2 --since 0 --until 1700003215 --tag d article-one --timeout-ms 1000 "$RELAY"
+
+Exit status:
+  0: clean finite result. 1: partial, interrupted or output failure. 2: invalid arguments.
+  EOSE never proves historical completeness.
+  Stdout carries data; stderr carries diagnostics. Invalid input fails before contact.
+"#;
+
+const COUNT: &str = r#"Usage:
+  kili count --author HEX --kind KIND --limit N [--since SEC] [--until SEC] [--tag NAME VALUE] --timeout-ms MS URL [URL ...]
+
+Inputs and limits:
+  Author is 64 lowercase hex digits; kind 0..=65535; limit 1..=1000.
+  Since/until are inclusive unsigned 64-bit seconds; inverted intervals refuse.
+  At most one --tag: one ASCII letter, one literal value up to 255 UTF-8 bytes.
+  Empty d is valid; commas never split values.
+  MS: 1..=60000. Supply 1 to 8 distinct explicit numeric-loopback ws:// URLs.
+  No DNS, TLS, hints, checkpoints, implicit relays or retries.
+
+Results:
+  One count/limit/coverage JSONL row then ordered per-source evidence, no events.
+  Count distinct verified selected IDs after the limit, not accepted frames,
+  protocol COUNT or a historical total. Partial/dirty sources preserve partial count.
+
+Examples:
+  kili count --author "$AUTHOR" --kind 30023 --limit 2 --since 0 --until 1700003215 --tag d article-one --timeout-ms 1000 "$RELAY"
+
+Exit status:
+  0: clean finite result. 1: partial, interrupted or output failure. 2: invalid arguments.
+  Empty clean count is zero. EOSE never proves historical completeness.
+  Stdout carries data; stderr carries diagnostics. Invalid input fails before contact.
+"#;
+
+const PROFILE: &str = r#"Usage:
+  kili profile --author HEX --timeout-ms MS URL [URL ...]
+
+Inputs and limits:
+  Author is 64 lowercase hex digits. Wire filter is kind 0 and limit 1.
+  Profile refuses extra selectors, live flags and checkpoints.
+  MS: 1..=60000. Supply 1 to 8 distinct explicit numeric-loopback ws:// URLs.
+  No DNS, TLS, hints, checkpoints, implicit relays or retries.
+
+Results:
+  At most one current signed event with winner-specific sources, then relay evidence.
+  Current malformed metadata stays current; no fallback. Clean miss has no event row.
+
+Examples:
+  kili profile --author "$AUTHOR" --timeout-ms 1000 "$RELAY"
+
+Exit status:
+  0: clean finite result. 1: partial, interrupted or output failure. 2: invalid arguments.
+  EOSE never proves historical completeness.
+  Stdout carries data; stderr carries diagnostics. Invalid input fails before contact.
 "#;

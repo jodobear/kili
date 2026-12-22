@@ -43,3 +43,7 @@ launches a signer. No daemon, retries or resumed destination suffix.
 Release policy, candidate workflow and publication setup: [Releases](docs/RELEASING.md).
 
 Offline preparation: [public identifiers and unsigned drafts](docs/offline.md).
+
+[Finite selections](docs/finite-reads.md) covers offline `filter`, bounded `fetch`
+and `count`, and current `profile` reads. These retain explicit loopback grants,
+verification and per-source evidence.
