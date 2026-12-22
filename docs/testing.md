@@ -56,7 +56,7 @@ local SDK commit. Set `SDK_CANDIDATE` to the reviewed SDK's full SHA. Run the
 pin first, then the candidate.
 
 ```sh
-dev/check-sdk ../rustic-applesauce c7c09dbf45bb1134721561c35304997513d8cddf
+dev/check-sdk ../rustic-applesauce fc7947f685c1a13d546263105460dd86a89ab226
 dev/check-sdk ../rustic-applesauce "$SDK_CANDIDATE"
 ```
 
@@ -223,7 +223,7 @@ counts, exact argv and cleanup evidence. Existing deadlines: ready 4 seconds,
 operation 700 ms, CLI 8 seconds, relay stop 3 seconds, output 1 MiB per stream.
 Successful cleanup requires reaping and listener refusal. No external contacts.
 
-SDK pin: `c7c09dbf45bb1134721561c35304997513d8cddf`.
+SDK pin: `fc7947f685c1a13d546263105460dd86a89ab226`.
 Use downstream replay before adopting another SDK revision.
 
 
