@@ -1,7 +1,7 @@
 pub const MAIN: &str = r#"kili <command> [options]
 
 Commands:
-  req       Read verified events from explicit loopback relays.
+  req       Read verified events from explicit relays.
   filter    Print an offline finite JSON filter.
   fetch     Fetch verified events with time/tag selectors.
   count     Count distinct selected IDs, not historical coverage.
@@ -17,8 +17,9 @@ Commands:
 Help:
   kili COMMAND --help
 
-Read and publish commands require 1 to 8 explicit loopback ws:// URLs. No default relays,
-redirects, keys or signing. JSONL results go to stdout, diagnostics to stderr.
+Use 1 to 8 loopback ws:// URLs. Only finite req, fetch, count and profile
+allow --public-read wss://host.name/ per relay instead. No defaults, redirects,
+keys or signing. JSONL results go to stdout, diagnostics to stderr.
 Check exit status as well as results. Unknown publication outcomes never permit
 automatic retry. Stored jobs and checkpoints grant no execution permission.
 
@@ -54,7 +55,10 @@ Inputs and limits:
   All four filter/timeout options required exactly once.
   KIND: decimal 0..=65535. HEX: 64 lowercase hex digits. N: 1..=1000. MS: 1..=60000.
   1 to 8 distinct ws://127.0.0.1:PORT/ or ws://[::1]:PORT/ URLs, PORT 1..=65535.
-  No DNS, TLS, credentials, paths, queries, fragments, redirects or implicit relays.
+  Finite only: replace all URLs with 1 to 8 distinct --public-read wss://host.name/
+  pairs. Use lowercase DNS names, root slash and no explicit port. No mixing
+  with loopback, credentials, queries, fragments, redirects or relay hints.
+  Public relays see your IP and filter. No AUTH or retries.
 
 Results:
   Finite: verified event records, then one relay record per source, on stdout.
@@ -87,7 +91,7 @@ Exit status:
   0: clean EOSE for finite, clean sources and successful save on live stop.
   1: partial/failure, checkpoint refusal/save error, interruption or output failure.
   2: invalid usage before contact. Stale cache never authorizes a connection.
-  Unlike nak: required bounded filters, loopback only, verified signed events,
+  Unlike nak: required bounded filters, explicit relays, verified signed events,
   structured source outcomes, no signing. No drop-in compatibility claim.
 "#;
 
@@ -306,7 +310,10 @@ Inputs and limits:
   At most one --tag: one ASCII letter, one literal value up to 255 UTF-8 bytes.
   Empty d is valid; commas never split values.
   MS: 1..=60000. Supply 1 to 8 distinct explicit numeric-loopback ws:// URLs.
-  No DNS, TLS, hints, checkpoints, implicit relays or retries.
+  Or replace all URLs with 1 to 8 distinct --public-read wss://host.name/ pairs.
+  Use lowercase DNS names, root slash and no explicit port. No mixing with loopback.
+  Public relays see your IP and filter. No AUTH, redirects, hints, checkpoints,
+  implicit relays or retries.
 
 Results:
   Existing event JSONL then ordered per-source relay evidence. Coverage stays unknown.
@@ -329,7 +336,10 @@ Inputs and limits:
   At most one --tag: one ASCII letter, one literal value up to 255 UTF-8 bytes.
   Empty d is valid; commas never split values.
   MS: 1..=60000. Supply 1 to 8 distinct explicit numeric-loopback ws:// URLs.
-  No DNS, TLS, hints, checkpoints, implicit relays or retries.
+  Or replace all URLs with 1 to 8 distinct --public-read wss://host.name/ pairs.
+  Use lowercase DNS names, root slash and no explicit port. No mixing with loopback.
+  Public relays see your IP and filter. No AUTH, redirects, hints, checkpoints,
+  implicit relays or retries.
 
 Results:
   One count/limit/coverage JSONL row then ordered per-source evidence, no events.
@@ -352,7 +362,10 @@ Inputs and limits:
   Author is 64 lowercase hex digits. Wire filter is kind 0 and limit 1.
   Profile refuses extra selectors, live flags and checkpoints.
   MS: 1..=60000. Supply 1 to 8 distinct explicit numeric-loopback ws:// URLs.
-  No DNS, TLS, hints, checkpoints, implicit relays or retries.
+  Or replace all URLs with 1 to 8 distinct --public-read wss://host.name/ pairs.
+  Use lowercase DNS names, root slash and no explicit port. No mixing with loopback.
+  Public relays see your IP and filter. No AUTH, redirects, hints, checkpoints,
+  implicit relays or retries.
 
 Results:
   At most one current signed event with winner-specific sources, then relay evidence.

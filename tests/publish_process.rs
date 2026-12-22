@@ -171,6 +171,25 @@ async fn invalid_inputs_and_usage_never_contact() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}/", listener.local_addr().unwrap());
     let raw = serde_json::to_string(&event()).unwrap();
+    for extra in [
+        vec!["wss://first.example.org/"],
+        vec!["--public-read", "wss://first.example.org/"],
+    ] {
+        let out = timeout(
+            Duration::from_secs(3),
+            command(std::slice::from_ref(&url))
+                .args(extra)
+                .stdin(std::fs::File::open("fixtures/network_note.json").unwrap())
+                .spawn()
+                .unwrap()
+                .wait_with_output(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        assert!(out.stdout.is_empty());
+    }
     let mut bad_sig = event();
     bad_sig["sig"] = json!("0".repeat(128));
     let mut bad_id = event();

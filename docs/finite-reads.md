@@ -23,9 +23,10 @@ Malformed metadata content stays current; the command never substitutes older
 readable content. Lower ID wins a timestamp tie. Clean miss emits no event, while
 ordered relay evidence remains. Profile refuses other selectors.
 
-Finite bounds remain: limit 1..1000, timeout 1..60000 ms, at most 8 distinct explicit
-numeric-loopback ws URLs, no retries, implicit destinations, hints or checkpoint
-grants. Input errors exit 2 before contact. Partial, interrupted or output failure
+Use 1 to 8 distinct numeric-loopback ws URLs or replace each URL with
+`--public-read wss://host.name/`. See [public reads](req.md#public-reads).
+Never mix the two. Limit 1..1000, timeout 1..60000 ms. No retries,
+implicit destinations, hints or checkpoint grants. Input errors exit 2 before contact. Partial, interrupted or output failure
 exits 1; clean result exits 0. The same verification, local filter admission, 8192
 store capacity, conservative retention reports and owner retirement apply across
 finite reads. Output is JSONL except raw offline filter JSON; diagnostics use stderr.

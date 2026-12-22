@@ -460,6 +460,7 @@ async fn destination_policy_requires_explicit_distinct_loopback_urls() {
         vec!["ws://127.0.0.1:80/", "ws://127.0.0.1:00080/"],
         vec!["ws://localhost:17777/"],
         vec!["wss://127.0.0.1:17777/"],
+        vec!["wss://first.example.org/"],
         vec!["ws://127.0.0.1/"],
         vec!["ws://user:pass@127.0.0.1:17777/"],
         vec!["ws://127.0.0.1:17777/path"],

@@ -1,7 +1,7 @@
 //! Explicit finite selectors; network admission and reports stay in the req owner.
 use crate::{
     Error,
-    args::{self, Args, Command, Selection},
+    args::{self, Args, Command, Destinations, Selection},
 };
 use applecider::{VerifiedEvent, store::EventStore, streams::Capacity};
 
@@ -21,9 +21,13 @@ pub(crate) fn parse(input: Vec<String>) -> Result<Command, &'static str> {
     let (mut author, mut kind, mut limit, mut timeout, mut since, mut until) =
         (None, None, None, None, None, None);
     let mut tag = None;
-    let mut urls = Vec::new();
+    let mut relays = Destinations::default();
     let mut it = input.iter().skip(1);
     while let Some(arg) = it.next() {
+        if arg == "--public-read" && !offline {
+            relays.public(it.next().ok_or("--public-read requires a URL")?)?;
+            continue;
+        }
         if arg == "--tag" {
             if profile {
                 return Err("profile does not accept selectors");
@@ -69,14 +73,7 @@ pub(crate) fn parse(input: Vec<String>) -> Result<Command, &'static str> {
             if offline {
                 return Err("filter does not accept timeout or URLs");
             }
-            let url = args::relay_url(arg)?;
-            if urls.contains(&url) {
-                return Err("duplicate relay URL");
-            }
-            urls.push(url);
-            if urls.len() > 8 {
-                return Err("at most 8 relays");
-            }
+            relays.loopback(arg)?;
         }
     }
     let mut filter = args::selector(
@@ -96,9 +93,7 @@ pub(crate) fn parse(input: Vec<String>) -> Result<Command, &'static str> {
         return Ok(Command::Filter(Box::new(filter)));
     }
     let timeout = args::number(&timeout.ok_or("--timeout-ms required")?, 60000)?;
-    if urls.is_empty() {
-        return Err("explicit relay URL required");
-    }
+    let Destinations { urls, public_read } = relays.required()?;
     Ok(Command::Request(Box::new(Args {
         selection: match verb {
             "count" => Selection::Count,
@@ -111,6 +106,7 @@ pub(crate) fn parse(input: Vec<String>) -> Result<Command, &'static str> {
         filter,
         timeout,
         urls,
+        public_read,
         checkpoint_in: None,
         checkpoint_out: None,
     })))
@@ -144,6 +140,69 @@ mod tests {
     fn words(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| (*s).into()).collect()
     }
+    #[tokio::test]
+    async fn public_read_requires_one_grant_per_finite_destination() {
+        let grants = ["wss://first.example.org/", "wss://second.example.org/"];
+        for extra in [vec![grants[0]], vec!["--public-read", grants[0]]] {
+            let mut publish = words(&["publish", "--timeout-ms", "250"]);
+            publish.extend(words(&extra));
+            assert!(Args::parse(publish).is_err());
+        }
+        for verb in ["req", "fetch", "count", "profile"] {
+            let mut base = words(&[verb, "--author", A, "--timeout-ms", "250"]);
+            if verb != "profile" {
+                base.extend(words(&["--kind", "1", "--limit", "2"]));
+            }
+            let parse = |extra: &[&str]| {
+                let mut input = base.clone();
+                input.extend(words(extra));
+                Args::parse(input)
+            };
+            let Some(Command::Request(args)) =
+                parse(&["--public-read", grants[0], "--public-read", grants[1]]).unwrap()
+            else {
+                panic!("expected finite {verb}");
+            };
+            assert_eq!(args.urls, grants);
+            assert!(!args.live && !args.publish);
+            // Never start the driver. Check exactly what the finite pool admits.
+            let (pool, _network) = applecider::relay::RelayPool::new(
+                crate::read_factory(&args).unwrap(),
+                Default::default(),
+            )
+            .unwrap();
+            for url in grants {
+                assert!(pool.relay(url).is_ok());
+            }
+            assert!(pool.relay("wss://other.example.org/").is_err());
+            assert!(pool.relay("ws://127.0.0.1:80/").is_err());
+            assert_eq!(args.filter.authors.unwrap(), [A]);
+            assert_eq!(args.filter.kinds.unwrap(), [u64::from(verb != "profile")]);
+            assert_eq!(args.limit, if verb == "profile" { 1 } else { 2 });
+            for invalid in [
+                vec![grants[0]],
+                vec!["--public-read"],
+                vec!["--public-read", grants[0], grants[1]],
+                vec!["--public-read", grants[0], "--public-read", grants[0]],
+                vec!["--public-read", "ws://127.0.0.1:80/"],
+                vec!["--public-read", "wss://127.0.0.1/"],
+                vec!["--public-read", "wss://first.example.org/path"],
+                vec!["--public-read", grants[0], "--live"],
+                vec!["--live", "--public-read", grants[0]],
+                vec!["--public-read", grants[0], "--checkpoint-in", "cache"],
+            ] {
+                assert!(parse(&invalid).is_err(), "{verb} {invalid:?}");
+            }
+            let mut many = base;
+            for i in 0..9 {
+                many.extend([
+                    "--public-read".to_owned(),
+                    format!("wss://r{i}.example.org/"),
+                ]);
+                assert_eq!(Args::parse(many.clone()).is_ok(), i < 8);
+            }
+        }
+    }
     fn filter(extra: &[&str]) -> Result<applecider::Filter, &'static str> {
         let mut a = words(&["filter", "--author", A, "--kind", "30023", "--limit", "2"]);
         a.extend(words(extra));
@@ -176,6 +235,11 @@ mod tests {
             filter(&["--tag", "E", "a,b"]).unwrap().tags["#E"],
             vec!["a,b"]
         );
+        assert_eq!(
+            filter(&["--tag", "e", "--public-read"]).unwrap().tags["#e"],
+            ["--public-read"]
+        );
+        assert!(filter(&["--public-read", "wss://first.example.org/"]).is_err());
         let ok = "é".repeat(127) + "a";
         assert!(filter(&["--tag", "d", &ok]).is_ok());
         let bad = "é".repeat(128);

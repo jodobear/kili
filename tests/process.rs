@@ -245,6 +245,24 @@ async fn usage_rejected_before_any_contact() {
     let mut duplicate = good.clone();
     duplicate.extend(["--limit".into(), "1".into()]);
     bad.push(duplicate);
+    for verb in ["req", "fetch", "count", "profile"] {
+        let mut base = args(&[], 1);
+        base[0] = verb.into();
+        if verb == "profile" {
+            base.drain(3..7);
+        }
+        let grant = [
+            "--public-read".to_owned(),
+            "wss://first.example.org/".to_owned(),
+        ];
+        let mut mixed = base.clone();
+        mixed.push(url.clone());
+        mixed.extend(grant.clone());
+        bad.push(mixed);
+        base.extend(grant);
+        base.push(url.clone());
+        bad.push(base);
+    }
     let mut duplicate = good.clone();
     duplicate.push(url);
     bad.push(duplicate);

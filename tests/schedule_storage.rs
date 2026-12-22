@@ -153,6 +153,7 @@ async fn corrupt_state_never_defaults_to_scheduled_or_cancels() {
         (0, json!(2)),
         (1, json!(61)),
         (3, json!(["ws://127.0.0.1/?secret"])),
+        (3, json!(["wss://first.example.org/"])),
         (3, json!(["ws://127.0.0.1/", "ws://127.0.0.1/"])),
         (4, json!(null)),
         (4, json!("pending")),

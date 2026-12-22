@@ -23,6 +23,14 @@ async fn help(name: &str) -> String {
 async fn scoped_help_streams_limits_and_refusals() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let main = help("").await;
+    assert!(main.contains("--public-read"));
+    for name in ["req", "fetch", "count", "profile"] {
+        let page = help(name).await;
+        assert!(
+            page.contains("--public-read") && page.contains("wss://"),
+            "{name}"
+        );
+    }
     assert!(main.starts_with("kili <command> [options]\n"));
     assert!(main.lines().count() < 30, "main is a command index");
     assert_eq!(

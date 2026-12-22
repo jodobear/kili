@@ -1,4 +1,7 @@
-use applecider::{Filter, relay::RelayIdentity};
+use applecider::{
+    Filter,
+    relay::{ReadRelayFactory, RelayIdentity},
+};
 
 pub enum Command {
     Help(&'static str),
@@ -25,6 +28,7 @@ pub struct Args {
     pub limit: usize,
     pub timeout: u64,
     pub urls: Vec<String>,
+    pub public_read: bool,
     pub checkpoint_in: Option<std::path::PathBuf>,
     pub checkpoint_out: Option<std::path::PathBuf>,
 }
@@ -77,10 +81,14 @@ impl Args {
         }
         let (mut author, mut kind, mut limit, mut timeout) = (None, None, None, None);
         let (mut checkpoint_in, mut checkpoint_out) = (None, None);
-        let mut urls = Vec::new();
+        let mut relays = Destinations::default();
         let mut live = false;
         let mut it = args.into_iter().skip(1);
         while let Some(arg) = it.next() {
+            if arg == "--public-read" && !publish {
+                relays.public(&it.next().ok_or("--public-read requires a URL")?)?;
+                continue;
+            }
             if arg == "--live" {
                 if publish || live {
                     return Err("duplicate option");
@@ -109,14 +117,7 @@ impl Args {
                 if arg.starts_with('-') {
                     return Err("unknown option");
                 }
-                let url = relay_url(&arg)?;
-                if urls.iter().any(|s| s == &url) {
-                    return Err("duplicate relay URL");
-                }
-                urls.push(url);
-                if urls.len() > 8 {
-                    return Err("at most 8 relays");
-                }
+                relays.loopback(&arg)?;
             }
         }
         if checkpoint_in.is_some() || checkpoint_out.is_some() {
@@ -128,8 +129,9 @@ impl Args {
             }
         }
         let timeout = number(&timeout.ok_or("--timeout-ms required")?, 60000)?;
-        if urls.is_empty() {
-            return Err("explicit relay URL required");
+        let Destinations { urls, public_read } = relays.required()?;
+        if live && public_read {
+            return Err("--public-read requires a finite read");
         }
         if publish {
             return Ok(Some(Command::Request(Box::new(Self {
@@ -140,6 +142,7 @@ impl Args {
                 limit: 1,
                 timeout,
                 urls,
+                public_read: false,
                 checkpoint_in: None,
                 checkpoint_out: None,
             }))));
@@ -154,6 +157,7 @@ impl Args {
             limit,
             timeout,
             urls,
+            public_read,
             checkpoint_in: checkpoint_in.map(Into::into),
             checkpoint_out: checkpoint_out.map(Into::into),
         }))))
@@ -198,6 +202,46 @@ pub(crate) fn number(s: &str, max: u64) -> Result<u64, &'static str> {
         return Err("integer out of bounds");
     }
     Ok(n)
+}
+
+#[derive(Default)]
+pub(crate) struct Destinations {
+    pub urls: Vec<String>,
+    pub public_read: bool,
+}
+
+impl Destinations {
+    pub fn public(&mut self, arg: &str) -> Result<(), &'static str> {
+        let url = ReadRelayFactory::validate_public(arg)
+            .map_err(|_| "--public-read requires canonical wss://hostname/")?;
+        self.push(url.as_str().to_owned(), true)
+    }
+
+    pub fn loopback(&mut self, arg: &str) -> Result<(), &'static str> {
+        self.push(relay_url(arg)?, false)
+    }
+
+    fn push(&mut self, url: String, public_read: bool) -> Result<(), &'static str> {
+        if !self.urls.is_empty() && self.public_read != public_read {
+            return Err("cannot mix --public-read with loopback URLs");
+        }
+        if self.urls.contains(&url) {
+            return Err("duplicate relay URL");
+        }
+        if self.urls.len() == 8 {
+            return Err("at most 8 relays");
+        }
+        self.urls.push(url);
+        self.public_read = public_read;
+        Ok(())
+    }
+
+    pub fn required(self) -> Result<Self, &'static str> {
+        if self.urls.is_empty() {
+            return Err("explicit relay URL required");
+        }
+        Ok(self)
+    }
 }
 
 // Explicit input port is required even though canonical port 80 disappears.
