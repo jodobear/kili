@@ -268,6 +268,9 @@ async fn selector_literals_and_precontact_refusals() {
         let text = String::from_utf8(out.stdout).unwrap();
         if verb == "fetch" {
             assert!(text.contains("--replies-to ROOT_HEX") && text.contains("thread inspect"));
+            for field in ["sources", "retention_uncertain", "exit 1", "docs/req.md"] {
+                assert!(text.contains(field), "missing fetch guidance for {field}");
+            }
         }
         for part in ["Usage:", "Inputs and limits:", "Examples:", "Exit status:"] {
             assert!(text.contains(part), "{verb}: {part}");

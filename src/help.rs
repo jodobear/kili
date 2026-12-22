@@ -320,7 +320,12 @@ Inputs and limits:
   implicit relays or retries.
 
 Results:
-  Existing event JSONL then ordered per-source relay evidence. Coverage stays unknown.
+  JSONL event rows include the signed event and its sources. One relay row
+  per URL follows in argument order. See docs/req.md for the full schema.
+  Keep verified events on partial reads. Reject truncated rows or missing
+  relay records. Check each relay's clean flag and the
+  shared retention_uncertain flag. If true, even clean relays give exit 1.
+  A clean empty result has only relay rows and exits 0. Coverage stays unknown.
 
 Examples:
   kili fetch --author "$AUTHOR" --kind 30023 --limit 2 --since 0 --until 1700003215 --tag d article-one --timeout-ms 1000 "$RELAY"
