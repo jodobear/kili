@@ -1,7 +1,16 @@
 # Finite selections
 
 `filter` prints one JSON filter without an envelope or network operation.
-`fetch` returns the existing finite event and ordered relay JSONL records.
+`fetch` uses the [finite JSONL schema](req.md#results). Each event row pairs
+the signed `event` with its sorted `sources`. One `relay` row per URL follows
+in argument order. A clean empty result has only relay rows and exits 0.
+
+Keep verified event rows on partial results. Match each source URL to its
+relay row and check `clean`. Even if all relays are clean, a shared
+`retention_uncertain: true` means the store may have evicted events and
+forces exit 1. Check the exit status and reject truncated streams or missing
+relay rows before accepting the output.
+
 `count` emits one count record instead of events, then preserves all relay
 records. Author queries require `--author HEX --kind N --limit N`. Both
 `fetch` and `count` require a timeout and explicit relays.
