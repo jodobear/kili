@@ -164,17 +164,24 @@ impl Args {
     }
 }
 
+pub(crate) fn lowercase_hex_32(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+pub(crate) fn read_limit(limit: Option<String>) -> Result<usize, &'static str> {
+    Ok(number(&limit.ok_or("--limit required")?, 1000)? as usize)
+}
+
 pub(crate) fn selector(
     author: Option<String>,
     kind: Option<String>,
     limit: Option<String>,
 ) -> Result<Filter, &'static str> {
     let author = author.ok_or("--author required")?;
-    if author.len() != 64
-        || !author
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
+    if !lowercase_hex_32(&author) {
         return Err("author must be 64 lowercase hex digits");
     }
     let kind = kind.ok_or("--kind required")?;
@@ -184,11 +191,10 @@ pub(crate) fn selector(
     let kind = kind
         .parse::<u16>()
         .map_err(|_| "kind must be decimal 0..=65535")?;
-    let limit = number(&limit.ok_or("--limit required")?, 1000)? as usize;
     Ok(Filter {
         authors: Some(vec![author]),
         kinds: Some(vec![u64::from(kind)]),
-        limit: Some(limit),
+        limit: Some(read_limit(limit)?),
         ..Default::default()
     })
 }

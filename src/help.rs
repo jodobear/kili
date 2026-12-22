@@ -303,8 +303,12 @@ Exit status:
 
 const FETCH: &str = r#"Usage:
   kili fetch --author HEX --kind KIND --limit N [--since SEC] [--until SEC] [--tag NAME VALUE] --timeout-ms MS URL [URL ...]
+  kili fetch --replies-to ROOT_HEX --limit N --timeout-ms MS URL [URL ...]
 
 Inputs and limits:
+  --replies-to takes a 64-digit lowercase hex event ID. Fetch verified kind 1
+  notes from any author with an e tag naming that ID. No other selectors.
+  Mentions can match. Use thread inspect to check parent chains offline.
   Author is 64 lowercase hex digits; kind 0..=65535; limit 1..=1000.
   Since/until are inclusive unsigned 64-bit seconds; inverted intervals refuse.
   At most one --tag: one ASCII letter, one literal value up to 255 UTF-8 bytes.

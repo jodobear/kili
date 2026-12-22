@@ -2,15 +2,31 @@
 
 `filter` prints one JSON filter without an envelope or network operation.
 `fetch` returns the existing finite event and ordered relay JSONL records.
-`count` uses the same fetch and filter, emits one count record instead of events,
-then preserves all relay records. These commands require `--author HEX --kind N
---limit N`; fetch/count also require `--timeout-ms MS URL...`. Use command help
-for runnable examples. Existing req behavior remains.
+`count` emits one count record instead of events, then preserves all relay
+records. Author queries require `--author HEX --kind N --limit N`. Both
+`fetch` and `count` require a timeout and explicit relays.
 
 Optional `--since SEC` and `--until SEC` are inclusive unsigned 64-bit seconds.
 Zero is valid; inverted intervals refuse. One optional `--tag NAME VALUE` accepts
 one ASCII-letter name and one literal value up to 255 UTF-8 bytes, including empty
 d. Commas stay literal. A second --tag refuses even with a different name.
+
+Only `fetch` also accepts a root event ID instead of author and kind.
+
+```sh
+kili fetch --replies-to "$ROOT_HEX" --limit 20 --timeout-ms 10000 "$RELAY"
+```
+
+Use the full 64-digit lowercase hex event ID. For WSS use
+`--public-read "$RELAY"` in place of the positional URL. This query requests
+kind 1 notes from any author with an `e` tag naming the root. It rejects
+author, kind, tag and time selectors. Kili verifies signatures and filter
+matches. A mention can match, and a parent may be missing.
+
+For ancestry checks, save the signed root separately. Extract each event
+object from the event records into a JSONL file. Keep the original source
+records for provenance. Run `kili thread inspect --root root.json --events
+notes.jsonl --limit 20` offline to verify the supplied parent chains.
 
 Count means distinct verified IDs selected after the shared limit in the retained
 store. Accepted-frame evidence includes duplicates; count does not. An empty clean

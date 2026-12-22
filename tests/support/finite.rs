@@ -266,6 +266,9 @@ async fn selector_literals_and_precontact_refusals() {
         assert_eq!(out.status.code(), Some(0));
         assert!(out.stderr.is_empty());
         let text = String::from_utf8(out.stdout).unwrap();
+        if verb == "fetch" {
+            assert!(text.contains("--replies-to ROOT_HEX") && text.contains("thread inspect"));
+        }
         for part in ["Usage:", "Inputs and limits:", "Examples:", "Exit status:"] {
             assert!(text.contains(part), "{verb}: {part}");
         }
@@ -321,6 +324,113 @@ async fn selector_literals_and_precontact_refusals() {
         assert_eq!(out.status.code(), Some(1));
     }
 }
+#[tokio::test]
+async fn replies_to_fetches_cross_author_candidates_and_closes() {
+    let _lease = CASES.lock().await;
+    let notes: Value = serde_json::from_str(include_str!("conversation/events.json")).unwrap();
+    let root = notes["root"]["id"].as_str().unwrap();
+    let peer = Peer::start(
+        json!({"kinds":[1],"#e":[root],"limit":2}),
+        vec![notes["direct"].clone(), notes["nested"].clone()],
+        json!([
+            {"after_ms":0,"type":"event","fixture":0},
+            {"after_ms":0,"type":"event","fixture":1},
+            {"after_ms":0,"type":"eose"}
+        ]),
+    )
+    .await;
+    let url = peer.url.clone();
+    let args = [
+        "fetch",
+        "--replies-to",
+        root,
+        "--limit",
+        "2",
+        "--timeout-ms",
+        "1000",
+        &url,
+    ];
+    let out = held(&args.map(str::to_owned)).await;
+    let records = peer.stop(out.status.success()).await;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    closed(&records, 1);
+    let data = rows(&out);
+    assert_eq!(data.len(), 3);
+    for (row, key) in data.iter().zip(["nested", "direct"]) {
+        assert_eq!(
+            row,
+            &json!({"type":"event","event":notes[key],"sources":[url]})
+        );
+    }
+    assert_eq!(data[2]["relay"], url);
+    assert_eq!(data[2]["accepted"], 2);
+    assert_eq!(data[2]["end"], "eose");
+    assert_eq!(data[2]["clean"], true);
+}
+
+#[tokio::test]
+async fn replies_to_rejects_unbounded_or_mixed_selectors_before_contact() {
+    let _lease = CASES.lock().await;
+    let sentinel = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/", sentinel.local_addr().unwrap());
+    let base = [
+        "fetch",
+        "--replies-to",
+        AUTHOR,
+        "--limit",
+        "1",
+        "--timeout-ms",
+        "250",
+        &url,
+    ]
+    .map(str::to_owned);
+    let mut invalid = Vec::new();
+    for root in [
+        String::new(),
+        AUTHOR[1..].to_owned(),
+        format!("{AUTHOR}0"),
+        AUTHOR.to_uppercase(),
+        "x".repeat(64),
+    ] {
+        let mut args = base.to_vec();
+        args[2] = root;
+        invalid.push(args);
+    }
+    for selector in [
+        vec!["--author", AUTHOR],
+        vec!["--kind", "1"],
+        vec!["--tag", "e", AUTHOR],
+        vec!["--since", "0"],
+        vec!["--until", "1"],
+        vec!["--replies-to", AUTHOR],
+        vec!["--live"],
+    ] {
+        let mut args = base.to_vec();
+        args.extend(selector.into_iter().map(str::to_owned));
+        invalid.push(args);
+    }
+    for range in [1..3, 3..5, 5..7] {
+        let mut args = base.to_vec();
+        args.drain(range);
+        invalid.push(args);
+    }
+    for args in invalid {
+        let out = held(&args).await;
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty());
+    }
+    assert!(
+        timeout(Duration::from_millis(30), sentinel.accept())
+            .await
+            .is_err()
+    );
+}
+
 #[tokio::test]
 async fn scripted_fetch_count_partial_empty_and_help_examples() {
     let _lease = CASES.lock().await;
