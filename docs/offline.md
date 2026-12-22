@@ -56,9 +56,16 @@ without providing the chain. Inspection follows the supplied parents back
 to the root. It verifies every row, including duplicates, before writing
 output. The event file accepts up to 1000 rows and 1 MiB. The output limit
 includes the root. Remaining events sort by increasing timestamp, then ID.
-Check `unresolved` for missing ancestors, `invalid` for inconsistent ancestry,
+Check `unresolved` for the IDs of replies with missing ancestors, `invalid` for inconsistent ancestry,
 `excluded` for unrelated rows and `omitted` for matches beyond the limit.
 Coverage stays unknown.
+
+Add `--missing-parents` to include a sorted `missing_parents` array. If a
+child needs an absent parent and a grandchild replies to that child, both
+replies are unresolved. The missing parent ID appears once. Supply the
+parent in the event file and inspect again. Another gap may surface.
+An empty array only describes the supplied paths. Kili never fetches
+events or follows relay hints during inspection.
 
 ## Reactions and reposts
 

@@ -414,7 +414,7 @@ Exit status:
 "#;
 
 const THREAD: &str = r#"Usage:
-  kili thread inspect --root FILE --events JSONL --limit N
+  kili thread inspect --root FILE --events JSONL --limit N [--missing-parents]
 
 Inputs and limits:
   Signed top-level note up to 65536 bytes. Verify every event row, including
@@ -429,6 +429,9 @@ Output:
   invalid ancestry. "unresolved" lists IDs with missing ancestors. "excluded"
   counts unrelated events and "omitted" counts matches beyond the limit.
   "coverage" is "unknown". Every row must verify, even when excluded.
+  With --missing-parents, "missing_parents" lists the first absent ID on
+  each unresolved path, sorted and deduplicated. An empty array means no
+  known missing parent. This option never fetches events.
 
 Examples:
   kili thread inspect --root root.json --events notes.jsonl --limit 20
