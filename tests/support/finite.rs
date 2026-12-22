@@ -118,9 +118,30 @@ impl Peer {
         false
     }
     async fn stop(mut self, contact: bool) -> Vec<Value> {
-        if contact {
-            let _ = timeout(WAIT, self.through("disconnect")).await;
-        }
+        let observed = if contact {
+            Some(
+                timeout(WAIT, async {
+                    loop {
+                        let line = self
+                            .lines
+                            .next_line()
+                            .await
+                            .map_err(|e| e.to_string())?
+                            .ok_or_else(|| "EOF before peer disconnect".to_owned())?;
+                        let row: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+                        let done = row["type"] == "disconnect";
+                        self.records.push(row.clone());
+                        if done {
+                            return Ok::<Value, String>(row);
+                        }
+                    }
+                })
+                .await,
+            )
+        } else {
+            None
+        };
+        let before_stop = self.records.len();
         if let Some(mut input) = self.child.stdin.take() {
             let _ = input.write_all(b"stop\n").await;
         }
@@ -150,6 +171,19 @@ impl Peer {
             String::from_utf8_lossy(&err)
         );
         assert!(err.is_empty());
+        if let Some(observed) = observed {
+            let row = observed
+                .expect("disconnect deadline before stop")
+                .expect("disconnect evidence before stop");
+            assert_eq!(row["reason"], "peer", "{row}");
+            assert!(
+                self.records[before_stop..]
+                    .iter()
+                    .all(|row| row["type"] == "shutdown"),
+                "late peer records: {:?}",
+                &self.records[before_stop..]
+            );
+        }
         self.records
     }
 }
@@ -336,6 +370,40 @@ async fn scripted_fetch_count_partial_empty_and_help_examples() {
         assert_eq!(row["relay"], *url);
         assert_eq!(row["accepted"], 2);
         assert_eq!(row["clean"], true);
+    }
+    for verb in ["fetch", "count"] {
+        let mut peers = Vec::new();
+        for _ in 0..2 {
+            peers.push(Peer::start(selected_filter(), vec![a["new"].clone()], json!([{"after_ms":0,"type":"event","fixture":0},{"after_ms":0,"type":"event","fixture":0},{"after_ms":0,"type":"eose"}])).await);
+        }
+        let urls: Vec<_> = peers.iter().map(|p| p.url.clone()).collect();
+        let out = held(&network_args(verb, &urls)).await;
+        for peer in peers {
+            closed(&peer.stop(true).await, 1);
+        }
+        assert_eq!(out.status.code(), Some(0));
+        assert!(out.stderr.is_empty());
+        let data = rows(&out);
+        assert_eq!(data.len(), 3);
+        if verb == "count" {
+            assert_eq!(
+                data[0],
+                json!({"type":"count","count":1,"limit":2,"coverage":"unknown"})
+            );
+        } else {
+            assert_eq!(data[0]["event"], a["new"]);
+            let mut sources: Vec<String> =
+                serde_json::from_value(data[0]["sources"].clone()).unwrap();
+            let mut expected = urls.clone();
+            sources.sort();
+            expected.sort();
+            assert_eq!(sources, expected);
+        }
+        for (row, url) in data[1..].iter().zip(&urls) {
+            assert_eq!(row["relay"], *url);
+            assert_eq!(row["accepted"], 2);
+            assert_eq!(row["clean"], true);
+        }
     }
     let first = Peer::start(
         selected_filter(),
