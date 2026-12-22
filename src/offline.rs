@@ -34,6 +34,26 @@ pub fn identifier(format: &str, value: &str) -> Result<Value, Error> {
     Ok(json!({"type":"identifier", "format":format, "value":result}))
 }
 
+fn public_key(author: &str) -> Result<PublicKey, Error> {
+    if author.len() != 64
+        || !author
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err("pubkey must be lowercase hex".into());
+    }
+    let key = PublicKey::from_hex(author)?;
+    key.xonly()?;
+    Ok(key)
+}
+
+fn decimal(s: &str) -> Result<u64, Error> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("expected decimal integer".into());
+    }
+    Ok(s.parse()?)
+}
+
 pub fn draft_args(args: &[String]) -> Result<(String, u64, u16), Error> {
     let mut author = None;
     let mut created = None;
@@ -53,20 +73,7 @@ pub fn draft_args(args: &[String]) -> Result<(String, u64, u16), Error> {
         }
     }
     let author = author.ok_or("--pubkey required")?;
-    if author.len() != 64
-        || !author
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return Err("pubkey must be lowercase hex".into());
-    }
-    PublicKey::from_hex(&author)?.xonly()?;
-    fn decimal(s: &str) -> Result<u64, Error> {
-        if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
-            return Err("expected decimal integer".into());
-        }
-        Ok(s.parse()?)
-    }
+    public_key(&author)?;
     let created = decimal(&created.ok_or("--created-at required")?)?;
     let kind = u16::try_from(decimal(&kind.ok_or("--kind required")?)?)?;
     Ok((author, created, kind))
@@ -75,6 +82,11 @@ pub fn draft_args(args: &[String]) -> Result<(String, u64, u16), Error> {
 pub async fn draft(args: &[String]) -> Result<Value, Error> {
     // Validate all arguments before reading stdin. Content is bounded UTF-8.
     let (pubkey, created_at, kind) = draft_args(args)?;
+    let content = content().await?;
+    Ok(json!({"pubkey":pubkey,"created_at":created_at,"kind":kind,"tags":[],"content":content}))
+}
+
+async fn content() -> Result<String, Error> {
     let mut bytes = Vec::new();
     tokio::io::stdin()
         .take(65537)
@@ -83,9 +95,11 @@ pub async fn draft(args: &[String]) -> Result<Value, Error> {
     if bytes.len() > 65536 {
         return Err("draft content exceeds 65536 bytes".into());
     }
-    let content = String::from_utf8(bytes).map_err(|_| "draft content must be UTF-8")?;
-    Ok(json!({"pubkey":pubkey,"created_at":created_at,"kind":kind,"tags":[],"content":content}))
+    String::from_utf8(bytes).map_err(|_| "draft content must be UTF-8".into())
 }
+
+#[path = "conversation.rs"]
+mod conversation;
 
 #[path = "pointers.rs"]
 mod pointers;
@@ -98,7 +112,18 @@ pub async fn execute(args: Vec<String>) -> i32 {
             identifier(format, value)
         }
         [command, rest @ ..] if command == "id" => pointers::execute(rest),
+        [command, verb, rest @ ..]
+            if command == "draft" && matches!(verb.as_str(), "reply" | "reaction" | "repost") =>
+        {
+            conversation::draft(verb, rest).await
+        }
+        [command, verb, rest @ ..] if command == "thread" && verb == "inspect" => {
+            conversation::inspect(rest)
+        }
         [command, rest @ ..] if command == "draft" => draft(rest).await,
+        [command, ..] if command == "thread" => {
+            Err("expected thread inspect; use kili thread --help".into())
+        }
         _ => Err("expected id FORMAT VALUE or draft options; use --help".into()),
     };
     match result {

@@ -8,7 +8,8 @@ Commands:
   profile   Read the current verified profile and its sightings.
   verify    Verify signed events offline from stdin.
   id        Convert and inspect public identifiers offline.
-  draft     Prepare an unsigned event from bounded stdin content.
+  draft     Prepare an unsigned event offline.
+  thread    Inspect a verified conversation from local files.
   publish   Send one pre-signed event to explicit loopback destinations.
   serve     Run a scripted loopback relay.
   schedule  Store, inspect, cancel or run a Linux publication job.
@@ -201,6 +202,16 @@ Exit status:
 
 pub fn command(args: &[String]) -> Option<&'static str> {
     match args {
+        [name, form, flag]
+            if flag == "--help"
+                && name == "draft"
+                && matches!(form.as_str(), "reply" | "reaction" | "repost") =>
+        {
+            Some(TYPED)
+        }
+        [name, form, flag] if flag == "--help" && name == "thread" && form == "inspect" => {
+            Some(THREAD)
+        }
         [name, flag] if flag == "--help" => match name.as_str() {
             "filter" => Some(FILTER),
             "fetch" => Some(FETCH),
@@ -208,6 +219,7 @@ pub fn command(args: &[String]) -> Option<&'static str> {
             "profile" => Some(PROFILE),
             "id" => Some(ID),
             "draft" => Some(DRAFT),
+            "thread" => Some(THREAD),
             "serve" => Some(SERVE),
             "req" => Some(REQ),
             "verify" => Some(VERIFY),
@@ -247,6 +259,7 @@ Exit status:
 "#;
 const DRAFT: &str = r#"Usage:
   kili draft --pubkey HEX --created-at SEC --kind N
+  See kili draft reply --help for replies, reactions and reposts.
 
 Inputs and limits:
   Unsigned event JSON on stdout, empty tags. UTF-8 stdin content: at most 65536 bytes.
@@ -352,4 +365,52 @@ Exit status:
   0: clean finite result. 1: partial, interrupted or output failure. 2: invalid arguments.
   EOSE never proves historical completeness.
   Stdout carries data; stderr carries diagnostics. Invalid input fails before contact.
+"#;
+
+const TYPED: &str = r#"Usage:
+  kili draft reply --pubkey HEX --created-at SEC --root FILE --parent FILE [--mention HEX ...]
+  kili draft reaction --pubkey HEX --created-at SEC --event FILE
+  kili draft repost --pubkey HEX --created-at SEC --event FILE --relay URL [--generic]
+
+Inputs and limits:
+  Use lowercase public keys and a decimal timestamp. Each target is a signed
+  event file up to 65536 bytes. For a direct reply use the root twice. Replies
+  check the parent's marked root claim, without fetching earlier ancestors.
+  Replies and reactions consume UTF-8 stdin through EOF, at most 65536 bytes.
+  Reposts ignore stdin. Non-note targets require --generic. Protected targets
+  produce empty repost content. The relay hint grants no connection permission.
+  Output is an unsigned five-field draft. The projected signed EVENT, including
+  JSON escaping, must fit 65536 bytes. Scheduling also limits its input to
+  65536 bytes. Output escaping of control characters can exceed that separate
+  limit. No signing, scheduling or network access.
+
+Examples:
+  printf 'Thanks' | kili draft reply --pubkey 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798 --created-at 120 --root root.json --parent root.json
+
+Exit status:
+  0: success. 2: invalid input. 1: output failure.
+"#;
+
+const THREAD: &str = r#"Usage:
+  kili thread inspect --root FILE --events JSONL --limit N
+
+Inputs and limits:
+  Signed top-level note up to 65536 bytes. Verify every event row, including
+  duplicates, up to 1000 rows and 1048576 bytes total. No stdin or network.
+  Return root first, then replies with verified parent chains, oldest first
+  with ascending ID ties. Limit 1..=1000 includes root. Report invalid chains,
+  unresolved parents, excluded events and omitted matches. Coverage is unknown.
+
+Output:
+  One JSON object. "type" is "thread" and "root" is the root ID.
+  "events" holds signed events, including the root. "invalid" lists IDs with
+  invalid ancestry. "unresolved" lists IDs with missing ancestors. "excluded"
+  counts unrelated events and "omitted" counts matches beyond the limit.
+  "coverage" is "unknown". Every row must verify, even when excluded.
+
+Examples:
+  kili thread inspect --root root.json --events notes.jsonl --limit 20
+
+Exit status:
+  0: success. 2: invalid input. 1: output failure.
 "#;

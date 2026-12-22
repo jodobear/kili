@@ -38,6 +38,40 @@ Kili owns cryptographic verification. The host reloads policy before signing
 and before releasing a response. See [host contract](schedule-host.md).
 No retry follows an uncertain send or a consumed job.
 
+## Replies and thread inspection
+
+For a direct reply, give the same signed top-level note as `--root` and
+`--parent`. For a nested reply, keep the original root and give the selected
+reply as the parent. Each file must contain one signed event within 65536
+bytes. The reply uses both root and reply markers. It includes one notification
+per distinct root author, parent author and explicit `--mention` key.
+
+```sh
+printf 'Thanks' | kili draft reply --pubkey "$AUTHOR" --created-at 120 --root root.json --parent parent.json
+kili thread inspect --root root.json --events notes.jsonl --limit 20
+```
+
+Use a lowercase public key for `AUTHOR`. A signed parent can claim a root
+without providing the chain. Inspection follows the supplied parents back
+to the root. It verifies every row, including duplicates, before writing
+output. The event file accepts up to 1000 rows and 1 MiB. The output limit
+includes the root. Remaining events sort by increasing timestamp, then ID.
+Check `unresolved` for missing ancestors, `invalid` for inconsistent ancestry,
+`excluded` for unrelated rows and `omitted` for matches beyond the limit.
+Coverage stays unknown.
+
+## Reactions and reposts
+
+`draft reaction` takes its reaction text from stdin. `draft repost` takes
+the signed event from `--event` and a relay hint from `--relay`. It ignores
+stdin. Use `--generic` only for non-note targets. Protected reposts omit the
+embedded event. The hint cannot authorize a connection.
+
+These commands prepare unsigned drafts offline. Replies and reactions accept
+up to 65536 bytes of UTF-8. All three typed drafts check that the signed EVENT
+frame would fit 65536 bytes. The scheduler checks the bytes it actually reads
+separately. Escaped control characters can put its input over the limit.
+
 ## Public pointers
 
 `id nevent ID [--author HEX] [--kind N] [--relay URL ...]` encodes an event

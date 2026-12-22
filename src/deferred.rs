@@ -98,22 +98,7 @@ pub(super) fn draft(bytes: &[u8]) -> Result<Event> {
     if !hex(key) || typed.pubkey.xonly().is_err() {
         return Err("invalid-event");
     }
-    value["id"] = json!(typed.compute_id().to_hex());
-    value["sig"] = json!("0".repeat(128));
-    let event = crate::event::parse(&serde_json::to_vec(&value).map_err(|_| "invalid-event")?)
-        .map_err(|_| "invalid-event")?;
-    if event.tags.iter().any(Vec::is_empty) {
-        return Err("invalid-event");
-    }
-    if ClientMessage::Event(event.clone())
-        .to_json()
-        .map_err(|_| "invalid-event")?
-        .len()
-        > LIMIT
-    {
-        return Err("too-large");
-    }
-    Ok(event)
+    crate::event::project(value, &typed)
 }
 pub(super) fn encode(job: &Job) -> Result<Vec<u8>> {
     let status = job.deferred.as_ref().ok_or("storage-failed")?;

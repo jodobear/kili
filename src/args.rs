@@ -37,7 +37,10 @@ impl Args {
         if let Some(text) = crate::help::command(&args) {
             return Ok(Some(Command::Help(text)));
         }
-        if matches!(args.first().map(String::as_str), Some("id" | "draft")) {
+        if matches!(
+            args.first().map(String::as_str),
+            Some("id" | "draft" | "thread")
+        ) {
             return Ok(Some(Command::Offline(args)));
         }
         if args.first().map(String::as_str) == Some("serve") {
@@ -69,7 +72,7 @@ impl Args {
         let publish = args.first().map(String::as_str) == Some("publish");
         if !publish && args.first().map(String::as_str) != Some("req") {
             return Err(
-                "expected req, filter, fetch, count, profile, publish, verify, schedule, serve, id or draft; use --help",
+                "expected req, filter, fetch, count, profile, publish, verify, schedule, serve, id, draft or thread; use --help",
             );
         }
         let (mut author, mut kind, mut limit, mut timeout) = (None, None, None, None);
