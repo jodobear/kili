@@ -15,7 +15,7 @@ path = "relay/tests/process.rs"
 
 [dependencies]
 bech32 = "=0.12.0"
-applecider = { git = "https://github.com/jodobear/rustic-applesauce", rev = "05cc0b07cb87b203b96392d89ec9dac5ee3df776" }
+applecider = { git = "https://github.com/jodobear/rustic-applesauce", rev = "5113dc914dfa5c5e1181ebd6e5bb910323332387" }
 futures = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
