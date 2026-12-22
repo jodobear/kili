@@ -254,6 +254,24 @@ async fn failed_final_pipe_after_send_preserves_signed_event_and_accepted_outcom
 }
 
 #[tokio::test]
+async fn deferred_job_rejects_stored_public_destination_before_signing() {
+    let peer = process_test::bind_peer().await;
+    let job = Job::new(&peer).await;
+    let path = job.root.join("job/state.json");
+    let mut state: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    state[3] = json!(["wss://first.example.org/"]);
+    let bytes = serde_json::to_vec(&state).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    assert_eq!(
+        job.row("run", 1).await,
+        json!({"type":"schedule","action":"run","error":"invalid-job"})
+    );
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    no_contact(&peer).await;
+    retire_peer(peer).await;
+}
+
+#[tokio::test]
 async fn deferred_attempts_require_messages_only_for_relay_acknowledgements() {
     let peer = process_test::bind_peer().await;
     let job = Job::new(&peer).await;

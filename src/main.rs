@@ -14,9 +14,7 @@ mod verify;
 
 use applecider::{
     client::FetchEnd,
-    relay::{
-        PoolConfig, PooledRelayError, RelayOperationError, WebSocketPool, WebSocketRelayFactory,
-    },
+    relay::{PoolConfig, PooledRelayError, ReadRelayFactory, RelayOperationError, RelayPool},
     sdk::WebSocketClient,
     store::EventStore,
     streams::Capacity,
@@ -48,6 +46,14 @@ fn record(out: &mut impl Write, value: Value) -> Result<(), Error> {
     Ok(())
 }
 
+fn read_factory(args: &args::Args) -> Result<ReadRelayFactory, Error> {
+    if args.public_read {
+        Ok(ReadRelayFactory::public(&args.urls)?)
+    } else {
+        Ok(ReadRelayFactory::loopback())
+    }
+}
+
 async fn run(args: args::Args) -> Result<bool, Error> {
     if args.live {
         return tokio::task::LocalSet::new()
@@ -63,8 +69,9 @@ async fn run(args: args::Args) -> Result<bool, Error> {
         },
         ..Default::default()
     };
-    let (pool, network) = WebSocketPool::new(
-        WebSocketRelayFactory,
+    let factory = read_factory(&args)?;
+    let (pool, network) = RelayPool::new(
+        factory,
         PoolConfig::default().with_connection_config(connection),
     )?;
     // Factory construction is inert. Validate all entries before starting drivers.

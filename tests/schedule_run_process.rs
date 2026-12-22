@@ -476,6 +476,14 @@ async fn grant_refusal(case: &str) {
             args = job.args(&id, &other.url);
             "permission-denied"
         }
+        "public-url" => {
+            args.push("wss://first.example.org/");
+            "invalid-policy"
+        }
+        "public-grant" => {
+            args.extend(["--public-read", "wss://first.example.org/"]);
+            "invalid-arguments"
+        }
         _ => unreachable!(),
     };
     let out = run(&args, b"").await;
@@ -499,6 +507,8 @@ async fn wrong_id_has_zero_contact() {
 #[tokio::test]
 async fn wrong_destination_has_zero_contact() {
     grant_refusal("wrong-url").await;
+    grant_refusal("public-url").await;
+    grant_refusal("public-grant").await;
 }
 
 #[tokio::test]

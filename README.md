@@ -1,7 +1,7 @@
 # Kili
 
 Finite/live verified Nostr requests and pre-signed event publication through public Applecider SDK APIs.
-Client commands use explicit loopback peers. [Scripted relay](relay/README.md) runs on localhost. `verify` works offline.
+Client commands use explicit loopback peers by default. [Scripted relay](relay/README.md) runs on localhost. `verify` works offline.
 
 ```sh
 cargo build --locked --offline
@@ -21,6 +21,11 @@ Example needs an independently started loopback Nostr relay.
 Main help lists commands. Each command's `--help` gives its inputs, limits,
 examples, results and exit status. Help exits without reading stdin or contacting
 a relay. Examples use caller-supplied signed files and explicit owned loopback peers.
+
+For a finite public read, replace every positional URL with a separate
+`--public-read wss://host.name/` pair. Choose your own relays. They see your IP
+and filter. Only finite `req`, `fetch`, `count` and `profile` accept this option.
+Live reads, publishing and scheduling stay loopback only.
 
 [Command contract](docs/req.md) covers bounds, JSONL, exits, evidence and omissions.
 [Live req contract](docs/live-req.md) covers `req --live`, snapshots and stdin stop.
@@ -56,5 +61,5 @@ Release policy, candidate workflow and publication setup: [Releases](docs/RELEAS
 Offline preparation: [public identifiers and unsigned drafts](docs/offline.md).
 
 [Finite selections](docs/finite-reads.md) covers offline `filter`, bounded `fetch`
-and `count`, and current `profile` reads. These retain explicit loopback grants,
+and `count`, and current `profile` reads. These retain explicit relay grants,
 verification and per-source evidence.

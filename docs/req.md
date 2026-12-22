@@ -7,7 +7,7 @@ kili req --author HEX --kind KIND --limit N --timeout-ms MS URL [URL ...]
 ```
 
 All four options required exactly once. Options may appear between URLs.
-Unknown flags, missing values, repeated options and duplicate canonical URLs fail
+Unknown flags, missing values, repeated filter or timeout options and duplicate URLs fail
 before any connection. Non-UTF-8 OS arguments also fail before contact with
 generic diagnostic and exit 2. No stdin filters, config files or ambient destinations.
 `--help`, `-h` and `req --help` print stable help, exit 0.
@@ -19,11 +19,30 @@ generic diagnostic and exit 2. No stdin filters, config files or ambient destina
 | Limit | Decimal integer 1..=1000 |
 | Timeout | Decimal milliseconds 1..=60000 |
 | Relays | 1..=8 distinct explicit URLs |
-| URL | `ws://127.0.0.1:PORT/` or `ws://[::1]:PORT/`, port 1..=65535 |
+| Loopback URL | `ws://127.0.0.1:PORT/` or `ws://[::1]:PORT/`, port 1..=65535 |
 
-No DNS, TLS, redirects, credentials, non-root paths, query strings or fragments.
+Loopback uses neither DNS nor TLS. All modes reject redirects, credentials,
+non-root paths, query strings and fragments.
 IPv6 loopback requires local IPv6 support. Leading decimal zeroes accepted.
 URLs canonicalize through SDK relay identity; port 80 becomes implicit in output.
+
+## Public reads
+
+For finite `req`, `fetch`, `count` or `profile`, replace each positional URL with
+`--public-read wss://host.name/`. Each flag grants one destination for this
+invocation. Use 1 to 8 distinct lowercase DNS names, a trailing slash and no
+explicit port. Mixing public and loopback destinations fails before contact.
+
+```sh
+kili req --author "$AUTHOR" --kind 1 --limit 5 --timeout-ms 10000 --public-read "$RELAY"
+```
+
+Set `AUTHOR` to a public author key and `RELAY` to an approved WSS URL.
+The relay sees your IP and filter. The SDK checks every resolved address and
+verifies the TLS certificate for the requested hostname. Only public addresses
+qualify. Kili sends no AUTH and follows no relay hints. Use the ordered relay
+records to distinguish failures and clean misses. Live reads, checkpoints,
+publication and scheduling never accept a public read grant.
 
 ## Results
 
@@ -120,12 +139,12 @@ Sources already shut down before stdout writes, including failure writes.
 
 ## Scope and nak differences
 
-This first path covers finite verified filtered reads from owned loopback peers.
-Compared with nak-style workflows, it requires explicit bounded author/kind
+Finite requests read from loopback peers or explicitly authorized WSS relays.
+Compared with nak-style workflows, Kili requires explicit bounded author/kind
 filters, verifies received notes and reports source outcomes as structured JSONL.
-No arbitrary filter JSON, implicit relays, live subscriptions, general Internet
-destinations, publication, signing, scheduled work or development-relay command.
+Finite reads reject arbitrary filter JSON and implicit relays. They never sign,
+publish, or start a scheduled job.
 
 Pinned Applecider revision:
-`05cc0b07cb87b203b96392d89ec9dac5ee3df776`.
+`5113dc914dfa5c5e1181ebd6e5bb910323332387`.
 No SDK internals or local SDK edits.
