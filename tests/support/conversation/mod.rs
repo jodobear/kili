@@ -165,6 +165,53 @@ fn reactions_and_reposts_preserve_version_kind_and_protection() {
 }
 
 #[test]
+fn thread_reports_each_missing_parent_once_only_on_request() {
+    let files = Inputs::new("missing-parents");
+    let e = &files.events;
+    let rows = [&e["descendant"], &e["nested"], &e["nested"], &e["mention"]];
+    let mut expected = files.inspect(&rows, "1", true);
+    assert_eq!(
+        expected,
+        json!({
+            "type":"thread","root":e["root"]["id"],"events":[e["root"]],
+            "unresolved":[e["descendant"]["id"],e["nested"]["id"]],
+            "invalid":[],"excluded":1,"omitted":0,"coverage":"unknown"
+        })
+    );
+    let root = files.path("root");
+    let file = files.path("rows");
+    let mut args = vec![
+        "thread",
+        "inspect",
+        "--root",
+        &root,
+        "--missing-parents",
+        "--events",
+        &file,
+        "--limit",
+        "1",
+    ];
+    expected["missing_parents"] = json!([e["direct"]["id"]]);
+    assert_eq!(check(&args, b"", true), expected);
+
+    let mut restored = rows.to_vec();
+    restored.push(&e["direct"]);
+    let mut resolved = files.inspect(&restored, "1", true);
+    assert_eq!(resolved["omitted"], 3);
+    assert_eq!(resolved["unresolved"], json!([]));
+    resolved["missing_parents"] = json!([]);
+    assert_eq!(check(&args, b"", true), resolved);
+
+    let mut forged = e["direct"].clone();
+    forged["sig"] = json!("0".repeat(128));
+    files.inspect(&[&e["direct"], &forged], "1", false);
+    check(&args, b"", false);
+    files.inspect(&rows, "1", true);
+    args.push("--missing-parents");
+    check(&args, b"", false);
+}
+
+#[test]
 fn thread_resolves_in_reverse_order_and_verifies_duplicates_before_output() {
     for args in [&["thread"][..], &["thread", "bogus"]] {
         let output = run(args, b"");

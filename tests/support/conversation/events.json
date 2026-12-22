@@ -163,5 +163,43 @@
     "pubkey": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
     "id": "021d37285d8c01374fa83ee989ec853ee301e5df4a7d2a2cb02e00fbd2b53074",
     "sig": "a20d03a0ed5f1296c2b5ec2a7fa1b5ddf85e1f296f0b705358db8f6e897a160de50f1ce67ea0b8012fe4d302a126bba6990beec88751557f04a22e459dab4ba5"
+  },
+  "descendant": {
+    "content": "One level deeper",
+    "tags": [
+      [
+        "e",
+        "076dad55762e166dce20be65a540c59a4049a0a3282d289b355bb21b6f0ddd29",
+        "",
+        "root"
+      ],
+      [
+        "e",
+        "50d0029274468f8e07dfcb3ad9c155aba269b5a9125189f9937bfc588fa33f19",
+        "",
+        "reply"
+      ]
+    ],
+    "created_at": 103,
+    "kind": 1,
+    "pubkey": "c5349f1ec5d3c937699a5b530dc00f21d8e7dc3b77eb46a322f9a357b60f435c",
+    "id": "64fa7c007e7c50994d3a0c2600469d24b4bc0754a6e5b1cbc2129a9762ec9f0d",
+    "sig": "f853a1077ce60dd9b8fe68f0a72c008fab40f9197ecb0788f9d68b45c3b7955f60d9c014839fb70f424573f4ae10c46e021eb667602f099b2572d6b92ed34541"
+  },
+  "mention": {
+    "content": "See also",
+    "tags": [
+      [
+        "e",
+        "076dad55762e166dce20be65a540c59a4049a0a3282d289b355bb21b6f0ddd29",
+        "",
+        "mention"
+      ]
+    ],
+    "created_at": 103,
+    "kind": 1,
+    "pubkey": "c5349f1ec5d3c937699a5b530dc00f21d8e7dc3b77eb46a322f9a357b60f435c",
+    "id": "535f92f4e6697c5c9bbdd04fa0f7f5515ccc7adc5127abde5cf2954a3d193e5f",
+    "sig": "62d29e1ae1dcabd12626cd02a34a970b0939a82644b547329a800a93284413a04a8a76427cc0409d5dfea8bd27086ca1f7903c0aa0d88d32cbf0e6be0a53e943"
   }
 }
