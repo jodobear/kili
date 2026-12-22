@@ -38,9 +38,12 @@ public API map and compatibility scope.
 Use `kili draft reply --help` for marked replies, reactions and reposts.
 Supply signed files and an explicit author and timestamp. Reply drafts name the
 root and immediate parent. Only explicit mentions and those authors receive
-notification tags. A parent's marked root is a signed claim. To check the
-parent chain against verified rows, use `kili thread inspect --help`.
-Missing parents remain unresolved. Neither command contacts a relay.
+notification tags.
+
+Use [`fetch --replies-to`](docs/finite-reads.md) to retrieve verified notes
+that reference a root across authors. A parent's marked root is a signed claim.
+Use `kili thread inspect --help` to check parent chains offline. Missing parents
+remain unresolved.
 
 Typed drafts check the 65536-byte signed EVENT budget before output. Scheduling
 also limits stdin to 65536 bytes. Escaped control characters can make a JSONL
