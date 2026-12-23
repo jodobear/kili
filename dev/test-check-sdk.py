@@ -232,6 +232,10 @@ class ReplayControls(unittest.TestCase):
                     for name in ['TMPDIR','TMP','TEMP']: current.pop(name, None)
                 result = subprocess.run(command, env=current, capture_output=True, timeout=30)
                 self.assertEqual(result.returncode == 0, case in successes, result.stdout+result.stderr)
+                if replay and case in successes:
+                    labels = [line.split()[1] for line in result.stdout.decode().splitlines()
+                              if line.startswith('SDK_SUITE ')]
+                    self.assertEqual(labels, SUITES + ['g4'])
                 self.assertEqual(calls.read_text().splitlines(), expected)
                 if case in diagnostics:
                     self.assertIn(diagnostics[case], result.stderr.decode())

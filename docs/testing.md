@@ -51,6 +51,8 @@ so these checks also run against the archived SDK.
 
 ## SDK replay
 
+Each Rust suite emits `SDK_SUITE NAME` before its test output. Keep names unique and stable across SDK revisions. Preserve the full log, including ignored tests. Applecider's paired replay compares test names and outcomes within each suite. Record retries and any manual correction separately from the final passing attempt. For measured tasks, use the [shared closeout procedure](https://github.com/jodobear/rustic-applesauce/blob/master/docs/TESTING.md#tool-checks-and-task-measurements) with project `kili`. Keep records private.
+
 Commit CLI changes first. The [runner](../dev/check-sdk) archives CLI HEAD and a
 local SDK commit. Set `SDK_CANDIDATE` to the reviewed SDK's full SHA. Run the
 pin first, then the candidate.
