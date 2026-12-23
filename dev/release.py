@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import tarfile
@@ -43,17 +44,73 @@ def validate(version):
     return manifest, notes
 
 
+def compiler_flags(env):
+    if "CARGO_ENCODED_RUSTFLAGS" in env:
+        return env["CARGO_ENCODED_RUSTFLAGS"].split("\x1f") if env["CARGO_ENCODED_RUSTFLAGS"] else []
+    if "RUSTFLAGS" in env:
+        return env["RUSTFLAGS"].split()
+    configured = any(key == "CARGO_BUILD_RUSTFLAGS" or
+                     key.startswith("CARGO_TARGET_") and key.endswith("_RUSTFLAGS") for key in env)
+    cargo_home = Path(env.get("CARGO_HOME", Path.home() / ".cargo"))
+    directories = [path / ".cargo" for path in [Path.cwd(), *Path.cwd().parents]] + [cargo_home]
+    def has_flags(value):
+        return isinstance(value, dict) and any(key == "rustflags" or has_flags(item) for key, item in value.items())
+    for directory in dict.fromkeys(directories):
+        for filename in ("config", "config.toml"):
+            path = directory / filename
+            if path.is_file():
+                try:
+                    config = tomllib.loads(path.read_text())
+                except (OSError, UnicodeError, tomllib.TOMLDecodeError) as error:
+                    raise ValueError("Cannot inspect Cargo compiler configuration") from error
+                configured |= has_flags(config) or "include" in config
+    if configured:
+        raise ValueError("Configured Cargo rustflags require explicit RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS for release preparation")
+    return []
+
+
+def build_environment(scratch):
+    env = dict(os.environ)
+    flags = compiler_flags(env)
+    home = Path.home()
+    roots = [(home, "/src/home"),
+             (Path(env.get("CARGO_HOME", home / ".cargo")), "/src/cargo"),
+             (Path(env.get("RUSTUP_HOME", home / ".rustup")), "/src/rustup"),
+             (Path.cwd(), "/src/kili"), (scratch, "/src/build")]
+    for root, destination in roots:
+        for source in dict.fromkeys((root.absolute(), root.resolve())):
+            flags.append(f"--remap-path-prefix={source}={destination}")
+    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
+    return env
+
+
+def neutral_owner(member):
+    member.uid = member.gid = 0
+    member.uname = member.gname = ""
+    # PAX ownership fields would override the neutral header on extraction.
+    member.pax_headers = {key: value for key, value in member.pax_headers.items()
+                          if key not in ("uid", "gid", "uname", "gname")}
+    return member
+
+
 def build_artifacts(package, version, output, scratch):
     metadata = json.loads(run("cargo", "metadata", "--locked", "--no-deps", "--format-version=1"))
     targets = next(p for p in metadata["packages"] if p["name"] == package)["targets"]
     binaries = [t["name"] for t in targets if "bin" in t["kind"]]
     if not binaries:
         raise ValueError("No client binaries found")
-    run("cargo", "build", "--locked", "--release", "--bins", "--target", "x86_64-unknown-linux-gnu", "--target-dir", str(scratch / "target"))
+    run("cargo", "build", "--locked", "--release", "--bins", "--target", "x86_64-unknown-linux-gnu", "--target-dir", str(scratch / "target"), env=build_environment(scratch))
     with tarfile.open(output / f"{package}-{version}-x86_64-unknown-linux-gnu.tar.gz", "w:gz") as stream:
         for binary in binaries:
-            stream.add(scratch / "target/x86_64-unknown-linux-gnu/release" / binary, arcname=binary)
-    run("git", "archive", "--format=tar.gz", f"--prefix={package}-{version}/", "-o", str(output / f"{package}-{version}-source.tar.gz"), "HEAD")
+            stream.add(scratch / "target/x86_64-unknown-linux-gnu/release" / binary, arcname=binary, filter=neutral_owner)
+    source = scratch / "source.tar"
+    run("git", "archive", "--format=tar", f"--prefix={package}-{version}/", "-o", str(source), "HEAD")
+    with tarfile.open(source) as original:
+        headers = {key: value for key, value in original.pax_headers.items()
+                   if key not in ("uid", "gid", "uname", "gname")}
+        with tarfile.open(output / f"{package}-{version}-source.tar.gz", "w:gz", pax_headers=headers) as stream:
+            for member in original:
+                stream.addfile(neutral_owner(member), original.extractfile(member) if member.isfile() else None)
 
 
 def prepare(version, output):
@@ -62,6 +119,7 @@ def prepare(version, output):
     host = next((line[6:] for line in toolchain.splitlines() if line.startswith("host: ")), "")
     if host != "x86_64-unknown-linux-gnu":
         raise ValueError("Client artifacts require host x86_64-unknown-linux-gnu")
+    compiler_flags(dict(os.environ))
     if output.exists():
         raise ValueError("Output directory must not exist")
     package = manifest["package"]["name"]
