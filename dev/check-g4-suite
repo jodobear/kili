@@ -34,7 +34,8 @@ def main():
     parent = Path.home()/".cache/tmp"
     parent.mkdir(parents=True, exist_ok=True)
     os.environ.update(TMPDIR=str(parent), TMP=str(parent), TEMP=str(parent),
-                      CARGO_NET_OFFLINE="true", CARGO_BUILD_JOBS="2", RUSTUP_TOOLCHAIN="1.100.1")
+                      CARGO_NET_OFFLINE="true", RUSTUP_TOOLCHAIN="1.100.1")
+    os.environ.setdefault("CARGO_BUILD_JOBS", "2")
     if digest(Path("acceptance/g4.rs")) != SEAL:
         raise SystemExit("Frozen G4 source seal mismatch")
     with tempfile.TemporaryDirectory(prefix="g4-suite.", dir=parent) as work:
