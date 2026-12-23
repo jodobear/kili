@@ -188,8 +188,11 @@ async fn corrupt_state_never_defaults_to_scheduled_or_cancels() {
 }
 #[tokio::test]
 async fn nonregular_state_and_job_paths_fail_without_blocking() {
+    use std::os::{fd::AsRawFd, unix::fs::FileTypeExt};
+
     let scratch = Scratch::new();
-    let job = scratch.job();
+    // Exercise private workspace roots longer than a Unix socket address.
+    let job = scratch.0.join("j".repeat(120));
     call("create", &job, 0).await;
     let state = job.join("state.json");
     let backup = scratch.0.join("backup");
@@ -200,7 +203,16 @@ async fn nonregular_state_and_job_paths_fail_without_blocking() {
     fs::create_dir(&state).unwrap();
     bad(&job).await;
     fs::remove_dir(&state).unwrap();
-    let listener = UnixListener::bind(&state).unwrap();
+    // Bind through the directory descriptor. The CLI still receives the full path.
+    let directory = File::open(&job).unwrap();
+    let socket = format!("/proc/self/fd/{}/state.json", directory.as_raw_fd());
+    let listener = UnixListener::bind(socket).unwrap();
+    assert!(
+        fs::symlink_metadata(&state)
+            .unwrap()
+            .file_type()
+            .is_socket()
+    );
     bad(&job).await;
     drop(listener);
     fs::remove_file(&state).unwrap();
