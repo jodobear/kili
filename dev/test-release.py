@@ -98,6 +98,7 @@ class PreparationTests(unittest.TestCase):
         self.package = PACKAGE
         self.host = 'x86_64-unknown-linux-gnu'
         self.commands = []
+        self.build_environments = []
         (self.root / 'Cargo.toml').write_text(
             f'[package]\nname="{self.package}"\nversion="0.1.0"\n'
             '[dependencies]\napplecider={rev="' + 'a' * 40 + '"}\n')
@@ -109,7 +110,7 @@ class PreparationTests(unittest.TestCase):
         self.runner.start()
         self.addCleanup(self.runner.stop)
 
-    def command(self, *args):
+    def command(self, *args, **kwargs):
         self.commands.append(args)
         if args[:2] == ('git', 'status'):
             return ''
@@ -134,6 +135,7 @@ class PreparationTests(unittest.TestCase):
             self.assertTrue(Path(args[args.index('--manifest-path') + 1]).is_file())
             return 'test result: ok. 1 passed\n'
         if args[:2] == ('cargo', 'build'):
+            self.build_environments.append(kwargs.get('env'))
             target = Path(args[args.index('--target-dir') + 1])
             # Model Cargo's actual output layout, both before and after explicit --target.
             if '--target' in args:
@@ -144,12 +146,14 @@ class PreparationTests(unittest.TestCase):
             binary.chmod(0o755)
             return ''
         if args[:2] == ('git', 'archive'):
-            with tarfile.open(args[args.index('-o') + 1], 'w:gz') as stream:
+            with tarfile.open(args[args.index('-o') + 1], 'w:gz', pax_headers={'comment': 'b' * 40, 'uid': '4242', 'uname': 'private-builder'}) as stream:
                 stream.add(self.root / 'Cargo.toml', arcname=self.package + '-0.1.0/Cargo.toml')
             return ''
         raise AssertionError(args)
 
     def test_successful_preparation_artifacts_and_checksums(self):
+        self.check_archives_have_neutral_ownership()
+        self.check_build_remaps_private_roots_and_preserves_compiler_flags()
         output = self.root / 'out'
         release.prepare('0.1.0', output)
         identity = json.loads((output / 'release.json').read_text())
@@ -177,6 +181,72 @@ class PreparationTests(unittest.TestCase):
             self.assertIn('--target', build)
             self.assertEqual(identity['target'], self.host)
 
+    def check_archives_have_neutral_ownership(self):
+        original = tarfile.TarFile.gettarinfo
+        def private_owner(stream, *args, **kwargs):
+            member = original(stream, *args, **kwargs)
+            member.uid, member.gid = 4242, 4343
+            member.uname, member.gname = 'private-builder', 'private-group'
+            member.pax_headers.update(uid='4242', gid='4343', uname='private-builder', gname='private-group')
+            return member
+        output = self.root / 'neutral'
+        with patch.object(tarfile.TarFile, 'gettarinfo', private_owner):
+            release.prepare('0.1.0', output)
+        for archive in output.glob('*.tar.gz'):
+            with self.subTest(archive=archive.name), tarfile.open(archive) as stream:
+                members = stream.getmembers()
+                self.assertTrue(members)
+                for member in members:
+                    self.assertEqual((member.uid, member.gid, member.uname, member.gname), (0, 0, '', ''))
+                if archive.name.endswith('-source.tar.gz'):
+                    self.assertEqual(stream.pax_headers.get('comment'), 'b' * 40)
+                    self.assertEqual(stream.extractfile(self.package + '-0.1.0/Cargo.toml').read(), (self.root / 'Cargo.toml').read_bytes())
+                else:
+                    self.assertEqual(stream.extractfile(self.package).read(), b'fixture binary\n')
+
+    def check_build_remaps_private_roots_and_preserves_compiler_flags(self):
+        for encoded in [False, True]:
+            with self.subTest(encoded=encoded):
+                home = self.root / 'private home'
+                cargo_home, rustup_home = self.root / 'cargo cache', self.root / 'toolchain cache'
+                env = {'HOME': str(home), 'CARGO_HOME': str(cargo_home), 'RUSTUP_HOME': str(rustup_home),
+                       'RUSTFLAGS': '-C opt-level=1'}
+                if encoded:
+                    env['CARGO_ENCODED_RUSTFLAGS'] = '-C\x1fopt-level=2'
+                with patch.dict(os.environ, env, clear=True):
+                    release.prepare('0.1.0', self.root / ('encoded' if encoded else 'plain'))
+                actual = self.build_environments[-1]
+                self.assertIsInstance(actual, dict)
+                flags = actual['CARGO_ENCODED_RUSTFLAGS'].split('\x1f')
+                self.assertEqual(flags[:2], ['-C', 'opt-level=2' if encoded else 'opt-level=1'])
+                build = [c for c in self.commands if c[:2] == ('cargo', 'build')][-1]
+                scratch = Path(build[build.index('--target-dir') + 1]).parent
+                for source, destination in [(home, '/src/home'), (cargo_home, '/src/cargo'),
+                                            (rustup_home, '/src/rustup'), (self.root, '/src/kili'),
+                                            (scratch, '/src/build')]:
+                    self.assertIn('--remap-path-prefix=' + str(source) + '=' + destination, flags)
+                self.assertEqual(actual['HOME'], str(home))
+
+    def check_implicit_compiler_flags_are_refused_before_output(self):
+        cases = [('target', {'CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS': '--cfg target_probe'}, None),
+                 ('build-env', {'CARGO_BUILD_RUSTFLAGS': '--cfg build_probe'}, None),
+                 ('config-build', {}, '[build]\nrustflags=["--cfg", "config_probe"]\n'),
+                 ('config-target', {}, '[target.x86_64-unknown-linux-gnu]\nrustflags=["--cfg", "config_probe"]\n')]
+        for label, extra, content in cases:
+            with self.subTest(implicit_flags=label):
+                home = self.root / ('home-' + label)
+                directory = home / '.cargo'
+                directory.mkdir(parents=True)
+                if content is not None:
+                    (directory / 'config.toml').write_text(content)
+                output = self.root / ('refused-' + label)
+                env = {'HOME': str(home), **extra}
+                with patch.dict(os.environ, env, clear=True):
+                    with self.assertRaisesRegex(ValueError, 'Configured Cargo rustflags'):
+                        release.prepare('0.1.0', output)
+                self.assertFalse(output.exists())
+        self.assertFalse(any(c[0] == 'cargo' for c in self.commands))
+
     def test_unsupported_client_host_rejected_before_artifacts_or_build(self):
         if self.package == 'applecider':
             self.skipTest('Library distributes source, without a binary target restriction')
@@ -189,11 +259,13 @@ class PreparationTests(unittest.TestCase):
         self.assertFalse(any(c[0] == 'cargo' for c in self.commands))
 
     def test_preflight_validates_without_compiler_or_output(self):
+        self.check_implicit_compiler_flags_are_refused_before_output()
+        self.commands.clear()
         manifest, notes = release.validate('0.1.0')
         self.assertEqual(manifest['package']['name'], self.package)
         self.assertTrue(notes.strip())
         self.assertEqual(self.commands, [('git', 'status', '--porcelain')])
-        self.assertEqual({p.name for p in self.root.iterdir()}, {'Cargo.toml', 'Cargo.lock', 'CHANGELOG.md'})
+        self.assertEqual({p.name for p in self.root.iterdir() if not p.name.startswith('home-')}, {'Cargo.toml', 'Cargo.lock', 'CHANGELOG.md'})
 
     def test_validation_failure_runs_no_build_and_writes_nothing(self):
         (self.root / 'CHANGELOG.md').write_text('## [Unreleased]\n')
@@ -234,12 +306,40 @@ class CargoPreparationTests(unittest.TestCase):
                 project = root / 'client'
                 (project / 'src').mkdir(parents=True)
                 (project / 'Cargo.toml').write_text('[package]\nname="release-fixture"\nversion="0.1.0"\nedition="2024"\n[dependencies]\napplecider={git=' + json.dumps(sdk.as_uri()) + ',rev=' + json.dumps(sha) + '}\n')
-                (project / 'src/main.rs').write_text('fn main() { let _ = applecider::store::EventStore::default(); println!("fixture ok"); }\n')
+                (project / 'src/origin.rs').write_text('fn compiled_origin() -> &\'static str { file!() }\n')
+                (project / 'src/main.rs').write_text('include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/origin.rs"));\nfn main() { let _ = applecider::store::EventStore::default(); assert!(compiled_origin().starts_with("/src/kili/")); println!("fixture ok"); }\n')
                 (project / '.gitignore').write_text('/target\n')
                 (project / 'CHANGELOG.md').write_text('## [0.1.0]\nLocal fixture.\n')
                 run('cargo', 'generate-lockfile', cwd=project)
                 commit(project)
             env['CARGO_NET_OFFLINE'] = 'true'
+            if not library:
+                for key in list(env):
+                    if key in ('RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS') or key.startswith('CARGO_TARGET_') and key.endswith('_RUSTFLAGS'):
+                        env.pop(key)
+                for source in ('target-env', 'config-build', 'config-target'):
+                    marker = 'release_' + source.replace('-', '_') + '_probe'
+                    config = project / '.cargo/config.toml'
+                    if source == 'target-env':
+                        env['CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS'] = '--cfg ' + marker
+                    else:
+                        config.parent.mkdir()
+                        section = 'build' if source == 'config-build' else 'target.x86_64-unknown-linux-gnu'
+                        config.write_text('[' + section + ']\nrustflags=["--cfg", "' + marker + '"]\n')
+                        commit(project)
+                    cfg = run('cargo', 'rustc', '--locked', '--offline', '--target', 'x86_64-unknown-linux-gnu', '--', '--print', 'cfg', cwd=project)
+                    self.assertIn(marker, cfg.splitlines())
+                    refused = root / ('refused-' + source)
+                    result = subprocess.run([sys.executable, '-B', str(helper), '0.1.0', str(refused)], cwd=project, env=env, text=True, capture_output=True)
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn('Configured Cargo rustflags', result.stderr)
+                    self.assertFalse(refused.exists())
+                    if source == 'target-env':
+                        env.pop('CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS')
+                    else:
+                        config.unlink()
+                        config.parent.rmdir()
+                        commit(project)
             run(sys.executable, '-B', str(helper), '0.1.0', '--check', cwd=project)
             output = root / 'artifacts'
             run(sys.executable, '-B', str(helper), '0.1.0', str(output), cwd=project)
@@ -251,7 +351,15 @@ class CargoPreparationTests(unittest.TestCase):
             if library:
                 self.assertTrue((output / 'applecider-0.1.0.crate').is_file())
             else:
+                for archive in output.glob('*.tar.gz'):
+                    with tarfile.open(archive) as stream:
+                        if archive.name.endswith('-source.tar.gz'):
+                            self.assertEqual(stream.pax_headers.get('comment'), identity['commit'])
+                        for member in stream:
+                            self.assertEqual((member.uid, member.gid, member.uname, member.gname), (0, 0, '', ''))
                 with tarfile.open(output / 'release-fixture-0.1.0-x86_64-unknown-linux-gnu.tar.gz') as stream:
+                    binary = stream.extractfile('release-fixture').read()
+                    self.assertNotIn(str(project).encode(), binary)
                     stream.extractall(root / 'installed', filter='data')
                 self.assertEqual(run(str(root / 'installed/release-fixture')), 'fixture ok')
             self.assertEqual(run('git', 'tag', '--list', cwd=project), '')
