@@ -53,7 +53,7 @@ may leave incomplete/missing records. Consumers must check process exit.
 
 | CLI command | Public Applecider API |
 |---|---|
-| `req` | `WebSocketPool`, `WebSocketClient::refresh`, verified ingestion, `EventStore::timeline` and source sightings |
+| `req` | `RelayPool<ReadRelayFactory>`, `WebSocketClient::refresh`, verified ingestion, `EventStore::timeline` and source sightings |
 | `req --live` | `WebSocketClient::follow`, SDK timeline/report reads and lease retirement |
 | `publish` | `VerifiedEvent::try_from`, `ClientMessage::to_json`, pooled relay `publish_with_timeout` |
 | `verify` / `verify --jsonl` | SDK `Event` deserialization, shared strict seven-field policy, `VerifiedEvent::try_from` |
@@ -62,6 +62,8 @@ Nak-style workflows still require this CLI's documented arguments and schemas.
 No drop-in compatibility claim for any nak version. Offline verification accepts
 original event objects only and returns indexed five-key records. It has no relay
 or signer access. `req` requires bounded explicit author and kind filters; `publish` accepts
-pre-signed events only. Network commands require explicit loopback destinations.
+pre-signed events only. Finite `req`, `fetch`, `count` and `profile` also accept an explicit
+`--public-read` WSS grant per destination. Live reads, publication and scheduling
+stay loopback-only. Verification remains offline.
 See [finite requests](req.md), [live requests](live-req.md), [publication](publish.md)
 and [Linux scheduling, including sign-later](schedule.md) before adapting scripts.

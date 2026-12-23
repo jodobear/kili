@@ -18,21 +18,43 @@ Diagnostics now start with `kili:`. JSONL, checkpoints and scheduled jobs keep t
 
 Offline builds need cached dependencies. Initial cache setup: `cargo fetch --locked`.
 Example needs an independently started loopback Nostr relay.
-Main help lists commands. Each command's `--help` gives its inputs, limits,
-examples, results and exit status. Help exits without reading stdin or contacting
-a relay. Examples use caller-supplied signed files and explicit owned loopback peers.
+Main help lists commands. Use parent help for modes such as `id inspect`,
+`req --live` and `schedule run`: `kili id --help`, `kili req --help` and
+`kili schedule --help`. Typed drafts and thread inspection also have scoped
+help, such as `kili draft reply --help` and `kili thread inspect --help`.
+Help exits without reading stdin or contacting a relay. Examples use caller-supplied signed files and explicit owned loopback peers.
 
 For a finite public read, replace every positional URL with a separate
 `--public-read wss://host.name/` pair. Choose your own relays. They see your IP
 and filter. Only finite `req`, `fetch`, `count` and `profile` accept this option.
 Live reads, publishing and scheduling stay loopback only.
 
-[Command contract](docs/req.md) covers bounds, JSONL, exits, evidence and omissions.
-[Live req contract](docs/live-req.md) covers `req --live`, snapshots and stdin stop.
-[Publication contract](docs/publish.md) covers stdin preflight, ACKs and uncertainty.
-[Offline verify](docs/verify.md) covers single-object and streaming JSONL verification,
-public API map and compatibility scope.
-[Checks](docs/testing.md) covers process tests and downstream SDK replay.
+## Available on the default branch
+
+Supply your own signed event file for an offline check:
+
+```sh
+kili verify < signed-event.json
+```
+
+Verification sends nothing. It exits after EOF; Ctrl-C stops it. For network
+reads, supply a timeout and each approved relay. Author queries require an
+author, kind and limit. `fetch --replies-to` takes a root ID and limit instead.
+`profile` takes an author and rejects `--limit`. The relay sees your IP and
+filter. Check exit status as well as JSONL results.
+These are default-branch capabilities, not a claim of a published release.
+
+| Capability | Available now | Boundary and contract |
+|---|---|---|
+| Public read | Finite `req`, `fetch`, `count`, `profile` | One explicit WSS grant per destination; no AUTH or retries. [Reads](docs/req.md#public-reads) |
+| Partial read | Verified events and ordered relay evidence | Keep verified rows; incomplete sources or retention uncertainty force exit 1. [Finite results](docs/finite-reads.md) |
+| Offline | `verify`, `id`, `filter`, unsigned `draft`, `thread inspect` | No relay or signing. Pointer hints grant no access. [Offline commands](docs/offline.md), [verification](docs/verify.md) |
+| Loopback only | Live reads and opt-in checkpoints | Restored data grants no connection. [Live reads](docs/live-req.md) |
+| Loopback only | Pre-signed publication and Linux scheduled jobs | Fresh exact host authorization; uncertain sends never justify automatic replay. [Publication](docs/publish.md), [host contract](docs/schedule-host.md) |
+| Loopback only | Scripted relay via `serve --scenario PATH` | Owned test peers, bounded scenarios. [Relay](relay/README.md) |
+| Unsupported | Public publication, key custody and implicit routing | Public read grants never authorize these actions. |
+
+[Checks](docs/testing.md) covers executable regressions and SDK replay.
 [Development rules](AGENTS.md).
 
 Use `kili draft reply --help` for marked replies, reactions and reposts.
@@ -66,3 +88,10 @@ Offline preparation: [public identifiers and unsigned drafts](docs/offline.md).
 [Finite selections](docs/finite-reads.md) covers offline `filter`, bounded `fetch`
 and `count`, and current `profile` reads. These retain explicit relay grants,
 verification and per-source evidence.
+
+## Next
+
+Strict pointer lookup preview remains separate from identifier inspection.
+Track the provider contract in [Applecider #141](https://github.com/jodobear/applecider/issues/141).
+Adoption needs its own compatibility checks. [Release policy](docs/RELEASING.md)
+keeps local package preparation separate from publication.
