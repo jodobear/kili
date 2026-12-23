@@ -65,6 +65,20 @@ dev/check-sdk ../rustic-applesauce 22872545f7f987000586c97e7a74effe40296c75
 dev/check-sdk ../rustic-applesauce "$SDK_CANDIDATE"
 ```
 
+The runner also accepts the exact pinned dependency shape with
+`features = ["nip19"]` and preserves it during archive path substitution. The
+default shape stays featureless and emits no feature receipt. Tooling support
+alone does not enable the feature in the application.
+
+For the enabled shape, locked offline Cargo metadata must identify the actual
+Kili and SDK archives, a direct normal SDK edge, SDK features exactly `["nip19"]`,
+and the same unique normal bech32 dependency for both packages. After validation,
+`SDK_NIP19` carries Cargo's complete unchanged `resolve` object, including every
+node, feature, dependency kind and target. SDK pairing owns full comparison of
+both graphs and the committed lock. A receipt alone never passes replay: all
+normal suites, identities and G4 remain required. Run controls in ordinary and
+optimized Python modes.
+
 Use reviewed code only. Replay can access private sources. Save the command,
 printed revisions, environment and suite output privately before discarding logs.
 Mock controls and prebuilt relay checks cannot establish SDK compatibility.

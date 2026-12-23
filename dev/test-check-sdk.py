@@ -48,7 +48,8 @@ if any(os.environ.get(k) != str(parent) for k in ['TMPDIR','TMP','TEMP']):
  raise SystemExit('Temp policy lost')
 if os.environ.get('REPLAY') == '1':
  if root == Path(os.environ['SOURCE']): raise SystemExit('Cargo must run in archive')
- if 'applecider = { path = "../sdk" }' not in (root/'Cargo.toml').read_text():
+ expected = 'applecider = { path = "../sdk"' + (', features = ["nip19"]' if os.environ.get('FEATURE') == '1' else '') + ' }'
+ if expected not in (root/'Cargo.toml').read_text():
   raise SystemExit('SDK path substitution missing')
 if os.environ.get('CARGO_NET_OFFLINE') != 'true' or os.environ.get('RUSTUP_TOOLCHAIN') != '1.100.1':
  raise SystemExit('Offline/toolchain policy lost')
@@ -63,6 +64,8 @@ if mode == 'custom-config' and (Path(os.environ['CARGO_HOME'])/'config.toml').re
  raise SystemExit('Lost configured target')
 if args == ['pkgid', '--locked', '--offline', 'applecider']:
  label = 'resolution'
+elif args == ['metadata', '--locked', '--offline', '--format-version', '1'] and os.environ.get('FEATURE') == '1':
+ label = 'metadata'
 elif args == ['tree', '--locked', '--offline', '--color', 'never', '--edges', 'normal', '--prefix', 'depth', '--depth', '1']:
  label = 'tree'
 elif args == ['build', '--locked', '--offline', '--bin', 'kili', '--target-dir', str(target), '--message-format=json']:
@@ -103,6 +106,32 @@ elif label == 'tree':
  if mode == 'wrong-version': edge = f'1applecider v0.2.0 ({sdk})'
  if mode != 'dev-only': print(edge)
  if mode == 'duplicate-sdk': print(edge)
+elif label == 'metadata':
+ app_id = f'path+{root.as_uri()}#kili@0.1.0'
+ sdk_id = f'path+{sdk.as_uri()}#applecider@0.1.0'
+ codec = 'registry+https://github.com/rust-lang/crates.io-index#bech32@0.12.0'
+ extra = 'registry+https://github.com/rust-lang/crates.io-index#sentinel@1.0.0'
+ def edge(name, pkg, kind=None, target=None):
+  return dict(name=name,pkg=pkg,dep_kinds=[dict(kind=kind,target=target)])
+ def node(id, deps, features=[]):
+  return dict(id=id,dependencies=[d['pkg'] for d in deps],deps=deps,features=features)
+ resolve = dict(root=app_id,nodes=[node(app_id,[edge('applecider',sdk_id),edge('bech32',codec),edge('sentinel',extra,'dev','cfg(unix)')]),node(sdk_id,[edge('bech32',codec)],['nip19']),node(codec,[],['alloc','default','std']),node(extra,[])])
+ packages=[dict(id=app_id,name='kili',manifest_path=str(root/'Cargo.toml'),source=None),dict(id=sdk_id,name='applecider',manifest_path=str(sdk/'Cargo.toml'),source=None),dict(id=codec,name='bech32',source='registry'),dict(id=extra,name='sentinel',source='registry')]
+ if mode=='feature-missing': resolve['nodes'][1]['features']=[]
+ if mode=='feature-extra': resolve['nodes'][1]['features']=['nip19','unexpected']
+ if mode=='feature-duplicate': resolve['nodes'][1]['features']=['nip19','nip19']
+ if mode=='metadata-wrong-root': resolve['root']=sdk_id
+ if mode=='metadata-wrong-archive': packages[1]['manifest_path']='/wrong/Cargo.toml'
+ if mode=='metadata-git-source': packages[1]['source']='git+unexpected'
+ if mode=='metadata-dev-sdk': resolve['nodes'][0]['deps'][0]['dep_kinds'][0]['kind']='dev'
+ if mode=='metadata-no-codec': resolve['nodes'][1]['deps']=[]
+ if mode=='metadata-other-codec': resolve['nodes'][1]['deps'][0]['pkg']=extra
+ if mode=='metadata-duplicate-codec': resolve['nodes'][0]['deps'].append(edge('bech32',codec))
+ if mode=='metadata-target-sdk': resolve['nodes'][0]['deps'][0]['dep_kinds'][0]['target']='cfg(unix)'
+ if mode=='metadata-duplicate-node': resolve['nodes'].append(resolve['nodes'][1])
+ if mode=='metadata-duplicate-package': packages.append(packages[1])
+ Path(os.environ['GRAPH']).write_text(json.dumps(resolve))
+ print(json.dumps(dict(packages=packages,resolve=None if mode=='metadata-no-resolve' else resolve)))
 elif label == 'build':
  if not target.is_relative_to(parent) or target.exists() or target == Path(os.environ['CALLER_TARGET']):
   raise SystemExit('Build target must be fresh and private')
@@ -232,6 +261,7 @@ class ReplayControls(unittest.TestCase):
                     for name in ['TMPDIR','TMP','TEMP']: current.pop(name, None)
                 result = subprocess.run(command, env=current, capture_output=True, timeout=30)
                 self.assertEqual(result.returncode == 0, case in successes, result.stdout+result.stderr)
+                self.assertNotIn(b'SDK_NIP19 ',result.stdout)
                 if replay and case in successes:
                     labels = [line.split()[1] for line in result.stdout.decode().splitlines()
                               if line.startswith('SDK_SUITE ')]
@@ -260,6 +290,62 @@ class ReplayControls(unittest.TestCase):
                                         capture_output=True, timeout=5)
                 self.assertNotEqual(result.returncode, 0, result.stdout+result.stderr)
                 self.assertIn('Unexpected '+{'cargo':'Cargo','git':'Git'}[tool]+' command', result.stderr.decode())
+            # Precisely enabled shape, with the full raw graph retained.
+            import io
+            feature_tar = work/'feature-app.tar'
+            with tarfile.open(work/'app.tar') as source, tarfile.open(feature_tar,'w') as archive:
+                for member in source:
+                    data = source.extractfile(member).read() if member.isfile() else None
+                    if member.name == 'Cargo.toml':
+                        data = data.replace(('rev = "'+PIN+'" }').encode(), ('rev = "'+PIN+'", features = ["nip19"] }').encode())
+                        member.size = len(data)
+                    if member.name == 'Cargo.lock':
+                        marker = b'name = "applecider"\n'
+                        start = data.index(marker)
+                        deps = data.index(b'dependencies = [\n',start) + len(b'dependencies = [\n')
+                        data = data[:deps] + b' "bech32",\n' + data[deps:]
+                        member.size = len(data)
+                    archive.addfile(member, io.BytesIO(data) if data is not None else None)
+            enabled_steps = ['resolution','tree','metadata',*SUITES,'build','g4-list','g4']
+            for case in ['ok','feature-missing','feature-extra','feature-duplicate','metadata-wrong-root',
+                         'metadata-wrong-archive','metadata-git-source','metadata-dev-sdk','metadata-no-codec',
+                         'metadata-other-codec','metadata-duplicate-codec','metadata-target-sdk',
+                         'metadata-duplicate-node','metadata-duplicate-package','metadata-no-resolve','metadata-fail']:
+                with self.subTest(enabled=case):
+                    calls.write_text('')
+                    current = dict(env, CASE=case, REPLAY='1', FEATURE='1', APP_TAR=str(feature_tar), GRAPH=str(work/'graph.json'))
+                    result = subprocess.run([str(ROOT/'dev/check-sdk'),str(sdk),PIN],env=current,capture_output=True,timeout=30)
+                    self.assertEqual(result.returncode==0,case=='ok',result.stdout+result.stderr)
+                    self.assertEqual(calls.read_text().splitlines(),enabled_steps if case=='ok' else enabled_steps[:3])
+                    receipts=[line.removeprefix('SDK_NIP19 ') for line in result.stdout.decode().splitlines() if line.startswith('SDK_NIP19 ')]
+                    if case=='ok':
+                        self.assertEqual(len(receipts),1)
+                        self.assertEqual(json.loads(receipts[0]),json.loads((work/'graph.json').read_text()))
+                        self.assertTrue(result.stdout.decode().startswith('CLI '+APP+' SDK '+PIN+'\n'))
+                    else:
+                        self.assertEqual(receipts,[])
+            for label, transform in [
+                ('extra-features',lambda raw: raw.replace(b'features = ["nip19"]',b'features = ["nip19", "other"]')),
+                ('duplicate-features',lambda raw: raw.replace(b'features = ["nip19"]',b'features = ["nip19", "nip19"]')),
+                ('wrong-source',lambda raw: raw.replace(b'https://github.com/jodobear/rustic-applesauce',b'https://example.invalid/sdk')),
+                ('lock-mismatch',lambda raw: raw.replace(PIN.encode(),b'f'*40))]:
+                with self.subTest(feature_input=label):
+                    altered=work/(label+'.tar')
+                    with tarfile.open(feature_tar) as source,tarfile.open(altered,'w') as archive:
+                        for member in source:
+                            data=source.extractfile(member).read() if member.isfile() else None
+                            selected='Cargo.lock' if label=='lock-mismatch' else 'Cargo.toml'
+                            if member.name==selected:
+                                original=data;data=transform(data);self.assertNotEqual(data,original);member.size=len(data)
+                            archive.addfile(member,io.BytesIO(data) if data is not None else None)
+                    calls.write_text('')
+                    current=dict(env,CASE='ok',REPLAY='1',FEATURE='1',APP_TAR=str(altered),GRAPH=str(work/'graph.json'))
+                    result=subprocess.run([str(ROOT/'dev/check-sdk'),str(sdk),PIN],env=current,capture_output=True,timeout=30)
+                    self.assertNotEqual(result.returncode,0,result.stdout+result.stderr)
+                    self.assertEqual(calls.read_text(),'')
+                    self.assertNotIn(b'SDK_NIP19 ',result.stdout)
+            print('20 enabled replay cases; full graph and explicit feature/identity/edge/input refusals checked')
+
             print(f'{len(cases)} replay + 6 direct + 6 native scenarios; unexpected Cargo/Git rejected')
 
 

@@ -23,6 +23,7 @@ export CARGO_TARGET_DIR="$work/target"
 python3 - <<'PY'
 from pathlib import Path
 import re
+import json
 import subprocess
 from urllib.parse import unquote
 
@@ -30,7 +31,7 @@ manifest = Path("Cargo.toml")
 lock = Path("Cargo.lock")
 url = "https://github.com/jodobear/rustic-applesauce"
 original = manifest.read_text()
-pattern = r'^applecider = \{ git = "' + re.escape(url) + r'", rev = "([0-9a-f]{40})" \}$'
+pattern = r'^applecider = \{ git = "' + re.escape(url) + r'", rev = "([0-9a-f]{40})"(, features = \["nip19"\])? \}$'
 match = re.search(pattern, original, re.MULTILINE)
 if not match:
     raise SystemExit("Expected a pinned Applecider dependency")
@@ -39,7 +40,8 @@ source = f'source = "git+{url}?rev={pin}#{pin}"\n'
 locked = lock.read_text()
 if locked.count(source) != 1:
     raise SystemExit("Expected one matching SDK lock entry")
-manifest.write_text(original.replace(match[0], 'applecider = { path = "../sdk" }'))
+enabled = match[2] is not None
+manifest.write_text(original.replace(match[0], 'applecider = { path = "../sdk"' + (match[2] or '') + ' }'))
 lock.write_text(locked.replace(source, ""))
 
 def cargo(command, *args):
@@ -66,6 +68,40 @@ if not tree or not re.fullmatch(root, tree[0]) or any(not line.startswith("1") f
 direct = [line for line in tree[1:] if line.startswith("1applecider ")]
 if direct != [f"1applecider v{version} ({sdk})"]:
     raise SystemExit(f"Unexpected direct SDK: {direct}")
+
+if enabled:
+    metadata = json.loads("\n".join(cargo("metadata", "--format-version", "1")))
+    resolve = metadata.get("resolve")
+    if not isinstance(resolve, dict):
+        raise SystemExit("Missing enabled SDK resolve graph")
+    packages = {p["id"]: p for p in metadata["packages"]}
+    nodes = {n["id"]: n for n in resolve["nodes"]}
+    def need(value, message):
+        if not value:
+            raise SystemExit("Invalid enabled SDK graph: " + message)
+    need(len(packages) == len(metadata["packages"]) and len(nodes) == len(resolve["nodes"]), "duplicate identity")
+    def archive(name, directory):
+        found = [p for p in packages.values() if p["name"] == name]
+        need(len(found) == 1, "archive package identity")
+        item = found[0]
+        need(item.get("source") is None and Path(item["manifest_path"]).resolve() == directory / "Cargo.toml", "archive path")
+        return item["id"]
+    app_id = archive("kili", Path.cwd().resolve())
+    sdk_id = archive("applecider", sdk)
+    need(resolve["root"] == app_id and unquote(sdk_id) == identity, "root or SDK resolution")
+    need(nodes[sdk_id]["features"] == ["nip19"], "selected SDK features")
+    def normal(owner, name):
+        edges = [d for d in nodes[owner]["deps"] if d["name"] == name and
+                 any(k["kind"] is None for k in d["dep_kinds"])]
+        need(len(edges) == 1, "unique normal " + name)
+        edge = edges[0]
+        need([k for k in edge["dep_kinds"] if k["kind"] is None] == [{"kind": None, "target": None}], "normal edge target")
+        need(edge["pkg"] in nodes and nodes[owner]["dependencies"].count(edge["pkg"]) == 1, "edge identity")
+        return edge["pkg"]
+    need(normal(app_id, "applecider") == sdk_id, "direct SDK edge")
+    codec = normal(app_id, "bech32")
+    need(normal(sdk_id, "bech32") == codec and packages[codec]["name"] == "bech32", "shared codec edge")
+    print("SDK_NIP19", json.dumps(metadata["resolve"], separators=(",", ":")), flush=True)
 PY
 # Bind the next libtest summary to a stable suite even when test order varies.
 replay_suite() {
