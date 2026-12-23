@@ -409,6 +409,90 @@ async fn malformed_wire_is_fatal_without_echo() {
   }
 }
 
+struct ChildExit {
+  timely: bool,
+  forced: bool,
+  status: std::io::Result<std::process::ExitStatus>,
+  wait_error: Option<String>,
+  kill_error: Option<String>,
+}
+
+async fn observed_exit(child: &mut Child, budget: Duration) -> ChildExit {
+  let wait_error = match timeout(budget, child.wait()).await {
+    Ok(Ok(status)) => {
+      return ChildExit {
+        timely: true,
+        forced: false,
+        status: Ok(status),
+        wait_error: None,
+        kill_error: None,
+      };
+    }
+    Ok(Err(error)) => error.to_string(),
+    Err(_) => "original child exit deadline".to_owned(),
+  };
+  // Use the owned Child handle. kill awaits termination; wait also reaps when
+  // the child exited between the deadline and this cleanup.
+  let kill_error = child.kill().await.err().map(|error| error.to_string());
+  let status = child.wait().await;
+  ChildExit {
+    timely: false,
+    forced: true,
+    status,
+    wait_error: Some(wait_error),
+    kill_error,
+  }
+}
+
+async fn observed_drain(
+  mut task: tokio::task::JoinHandle<()>,
+  budget: Duration,
+) -> (bool, bool, Option<String>) {
+  match timeout(budget, &mut task).await {
+    Ok(Ok(())) => (true, false, None),
+    Ok(Err(error)) => (false, false, Some(error.to_string())),
+    Err(_) => {
+      task.abort();
+      let error = match task.await {
+        Ok(()) => None,
+        Err(error) if error.is_cancelled() => None,
+        Err(error) => Some(error.to_string()),
+      };
+      // A completion racing abort is still a failed original deadline.
+      (false, true, error)
+    }
+  }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn forced_child_cleanup_preserves_failed_deadline() {
+  let mut child = Command::new("/bin/sleep")
+    .arg("60")
+    .kill_on_drop(true)
+    .spawn()
+    .unwrap();
+  let result = observed_exit(&mut child, Duration::ZERO).await;
+  eprintln!(
+    "forced cleanup {}",
+    json!({"timely":result.timely,"forced":result.forced,"reaped":result.status.is_ok(),"kill_error":result.kill_error})
+  );
+  assert!(
+    !result.timely,
+    "forced cleanup cannot repair the original timeout"
+  );
+  assert!(result.forced && result.wait_error.is_some());
+  assert!(result.kill_error.is_none());
+  assert!(!result.status.unwrap().success());
+  assert!(child.try_wait().unwrap().is_some(), "owned child reaped");
+  let task = tokio::spawn(std::future::pending::<()>());
+  let (natural, forced, error) = observed_drain(task, Duration::ZERO).await;
+  assert!(
+    !natural && forced && error.is_none(),
+    "overdue drain aborted and joined without repairing deadline"
+  );
+}
+
 #[tokio::test]
 async fn undrained_stdout_has_bounded_failure() {
   let requests: Vec<_> = (0..16)
@@ -422,25 +506,52 @@ async fn undrained_stdout_has_bounded_failure() {
   let drain = tokio::spawn(async move { while socket.next().await.is_some() {} });
   // Keep stdout open and unread after ready. Backlog must fail, never hang.
   let _keep_stdin = relay.child.stdin.take();
-  assert!(
-    !timeout(WAIT, relay.child.wait())
-      .await
-      .unwrap()
-      .unwrap()
-      .success()
-  );
-  let mut stderr = String::new();
+  let started = std::time::Instant::now();
+  let exit = observed_exit(&mut relay.child, WAIT).await;
+  let mut stderr = Vec::new();
   use tokio::io::AsyncReadExt;
-  relay
-    .child
-    .stderr
-    .take()
-    .unwrap()
-    .read_to_string(&mut stderr)
-    .await
-    .unwrap();
-  assert!(stderr.contains("stdout backlog or writer failure"));
-  timeout(WAIT, drain).await.unwrap().unwrap();
+  let diagnostic = timeout(
+    WAIT,
+    relay
+      .child
+      .stderr
+      .take()
+      .unwrap()
+      .take(2049)
+      .read_to_end(&mut stderr),
+  )
+  .await;
+  let (peer_retired, peer_forced, peer_error) = observed_drain(drain, WAIT).await;
+  let refused = matches!(timeout(WAIT, TcpStream::connect(relay.address)).await,
+    Ok(Err(error)) if error.kind() == ErrorKind::ConnectionRefused);
+  let class = match stderr.as_slice() {
+    b"kili: serve: stdout backlog or writer failure\n" => "backlog",
+    b"kili: serve: stdout drain timeout\n" => "drain",
+    b"" => "empty",
+    _ => "other",
+  };
+  // Record body and teardown together before any diagnostic assertion.
+  eprintln!(
+    "output observation {}",
+    json!({
+      "timely":exit.timely,"exit":exit.status.as_ref().ok().and_then(|s|s.code()),
+      "forced_cleanup":exit.forced,"wait_error":exit.wait_error,"kill_error":exit.kill_error,
+      "cleanup_error":exit.status.as_ref().err().map(ToString::to_string),
+      "diagnostic":class,"stderr_bytes":stderr.len(),"stderr_read":matches!(diagnostic,Ok(Ok(_))),
+      "peer_retired":peer_retired,"peer_forced":peer_forced,"peer_reaped":true,"peer_error":peer_error,"listener_refused":refused,
+      "elapsed_ms":started.elapsed().as_millis()
+    })
+  );
+  assert!(exit.timely, "original exit deadline");
+  assert!(exit.kill_error.is_none(), "forced termination failed");
+  assert_eq!(exit.status.unwrap().code(), Some(2));
+  assert!(matches!(diagnostic, Ok(Ok(_))), "diagnostic read failed");
+  assert!(
+    peer_retired && !peer_forced && peer_error.is_none(),
+    "peer did not retire naturally"
+  );
+  assert!(refused, "owned listener still accepts");
+  assert_eq!(class, "backlog");
 }
 
 fn publication(actions: Value) -> Value {
