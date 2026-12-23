@@ -146,5 +146,5 @@ Finite reads reject arbitrary filter JSON and implicit relays. They never sign,
 publish, or start a scheduled job.
 
 Pinned Applecider revision:
-`9116c5109b1942aa9164be406df30c2a24fe563e`.
+`22872545f7f987000586c97e7a74effe40296c75`.
 No SDK internals or local SDK edits.
