@@ -37,7 +37,9 @@ feature, add it to Applecider first. Cryptography comes from the `nostr` crate.
 | Relay setup | The same connection settings in `main.rs`, `live.rs` and `publish.rs` | One function |
 | Relay names | Exact loopback or `--public-read` addresses | One function that accepts what nak accepts |
 
-## Decisions
+## Planned implementation decisions
+
+These guide migration; they do not describe shipped limits or exit codes.
 
 | Decision | Reason |
 |---|---|

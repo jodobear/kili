@@ -66,7 +66,9 @@ Limits today:
 
 | Step | Commands | Done when |
 |---|---|---|
-| 1. Basic reads (next) | `req`, `verify`, `--version` | nak's filter flags (except `--search`), `--bare` and relay addresses work. Larger messages wait for a total size limit in Applecider. Output is plain events or `--json`, and pipes into `verify`. Errors and exit codes have their final form. |
+| 1a. Filter input (next) | `req` | Repeated nak filter flags produce exact expected wire filters. Exclude `--search`, pagination, discovery, signing and larger messages. |
+| 1b. Output and pipes | `req`, `verify` | Plain signed events pipe into `verify`; `--json` retains source and relay evidence. Test duplicates, empty and partial reads, and failed output. |
+| 1c. Addresses and errors | `req`, `verify`, `--version` | Named relay addresses, `--bare`, final errors and exit codes match command design. Refuse invalid input before contact. Larger messages wait for an SDK total-size limit. |
 | 2. Full reads | `req --stream`, `req --paginate`, `help` | Live reads work on any relay and keep checkpoints. `req` takes filters on stdin and dates in words. `kili help` covers shared subjects. |
 | 3. Write | `key`, `event` | You can create a key, sign, preview with `--dry-run` and send to a named relay. |
 | 4. Test locally | `serve` | You can start a relay, sign, send and read back with no network. |
