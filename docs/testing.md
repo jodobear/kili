@@ -10,19 +10,11 @@ cargo test --locked --offline --all-targets
 cargo build --locked --offline
 ```
 
-Run focused checks locally and record revisions and results in the PR
-for independent review. [CI](../.github/workflows/ci.yml) selects Guidance only
-for regular prose edits to root AGENTS.md under trusted base rules. Guidance
-checks references without executing contributor commands. Mixed edits, examples,
-unknown input and missing planner output require the full
-[checks](../.github/workflows/checks.yml). Native, fresh G4 and gate controls remain
-separate. Require the complete CI result on the PR head before merging.
-Master reuses only the latest complete passing PR attempt with the same tested
-merge tree, base, head and job inventory. Dependency, workflow and CI-tooling
-changes always run in full on PR and master, as do release candidates.
+Use two build jobs and a separate target per checkout. Record revisions and
+results for independent review. Require complete exact-head CI before merge.
+See [workflow policy](../.github/workflows/ci.yml) for selection and reuse rules.
 
-The CI helpers in dev/shared are generated from an immutable Applecider tooling
-revision, independent of the SDK pin. Offline drift and adapter controls:
+## CI tooling
 
 ```sh
 python3 -IB dev/shared/pin.py
@@ -30,14 +22,9 @@ python3 -B dev/test-passed-pr.py
 python3 -OB dev/test-passed-pr.py
 ```
 
-Use a reviewed Applecider checkout's dev/export-shared with the full tooling
-revision and this checkout's root to update or roll back. Repeat with --check
-for independent source comparison. Commit generated files together. Preserve
-local edits before recovering from a refused update. CI uses committed copies
-without fetching tooling or requiring a sibling checkout.
-
-Set `CARGO_BUILD_JOBS=2` to cap compiler jobs.
-Keep each checkout's `CARGO_TARGET_DIR` separate.
+Shared tooling is pinned separately from the SDK. Update with a reviewed
+Applecider `dev/export-shared REV CONSUMER`; repeat with `--check`. Commit the
+complete export. Preserve local edits before rollback. CI uses committed copies.
 
 ## Product checks
 
@@ -59,66 +46,41 @@ Run the full native suite before delivery. For a focused change:
 | Independent host policy | `CLI_UNDER_TEST="$PWD/target/debug/kili" python3 -B dev/test-schedule-host.py` |
 | Frozen acceptance | `dev/check-g4-suite` |
 
-Use the Cargo-selected binary for native process tests. The host gate requires a
-prior build and also runs signer lifecycle and Unicode signing controls. It
-refuses optimized Python because its assertions are required.
-
-These tests use owned loopback peers, disposable state and fixed public signed
-fixtures. No production keys, public relays or external signing service required.
-Linux-only cases use signals, private Unix paths and failing pipes. Check platform
-cfgs before interpreting an absent case as coverage.
+Use Cargo-selected binaries. Build before host checks; that runner requires
+ordinary Python assertions. Tests use owned loopback peers and disposable state.
+Check platform cfgs; absent cases are not evidence of coverage.
 
 ## Test maintenance
 
-- Define expected wire messages, exits and persisted state independently of the
-  implementation. Never refresh frozen expectations merely to make tests pass.
-- Preserve authorization checks at each destination, exact signed event and
-  ordered grants across restart. A consumed job or uncertain send cannot be retried
-  by restarting, regranting permission or changing the clock.
-- Separate rejection, lost ACK, storage failure and cleanup failure. Keep valid
-  partial read results; EOSE never proves complete history. Check current filters
-  after checkpoint restore; cached sightings never grant fresh network demand.
-- Preserve existing deadlines. Forced cleanup must not turn a timeout into success.
-  Observe protocol progress with receipts or barriers, not sleeps. Reap owned
-  children, join workers and drain output before asserting listener refusal.
-  Resource errors or a timeout leave closure unknown. Never signal a reaped PID.
-- Keep descriptor leases around process startup and listener retirement. In
-  fixed-time signer tests, acquire the exclusive lease before creating pipes;
-  close the reply writer before releasing it. Do not launch children or wait for
-  another lease while holding it. Inherited writers can prevent EOF.
-- Drive deadline boundaries through the real parser and pipe adapter. Kernel EOF
-  does not prove Tokio cached readiness. Resume real time before bounded drains.
-  Preserve original request/read/EOF deadline and reject a reply tied with expiry.
-- Exercise crash recovery in fresh processes. Filesystem fault injection does not
-  establish power-loss safety; task cancellation does not prove a natural transport
-  shutdown failure. Keep those claims separate.
-- Keep ignored crash helpers under their owning tests. A filtered command can exit
-  successfully with zero tests; require named successes and a nonzero pass count.
-- Keep mutations in disposable copies with separate targets. Confirm the intended
-  assertion rejects the mutation, not an unrelated setup failure. Independent
-  review and actual SDK replay remain required.
+- Independent expectations; never refresh frozen assertions to match code.
+- Preserve exact grants, events, deadlines and persisted outcomes across restart.
+  No retry for consumed jobs or uncertain sends; cache never grants demand.
+- Separate ACK loss, refusal, storage and cleanup failure. Keep partial results.
+- Use receipts/barriers, not sleeps. Reap children, join workers, drain streams,
+  then require listener refusal. Timeout/resource error leaves closure unknown.
+  Cleanup cannot turn timeout into success. Never signal a reaped PID.
+- Hold startup/retirement descriptor leases. For fixed-time signer pipes, take
+  exclusive lease before pipe creation; close writer before release. No child
+  launch or nested lease wait while held.
+- Test real parser/pipe deadlines, including expiry ties. Kernel EOF does not
+  establish Tokio readiness; restore real time before bounded drains.
+- Fresh processes for crash recovery; disposable targets for mutations. Require
+  named, nonzero passes. Fault injection proves only the injected condition,
+  not power-loss safety or natural transport failure. Review failures separately.
 
 ## Frozen G4
 
-`dev/check-g4-suite` builds a fresh default CLI, selects its Cargo JSON artifact,
-copies it into a private directory and verifies its hash before and after tests.
-It requires exactly 47 listed and passing cases, with none failed, ignored,
-measured or filtered. Caller build artifacts remain untouched.
+| Command | Required result |
+|---|---|
+| `dev/check-g4-suite` | Fresh default CLI; verified image; exactly 47 listed/passing cases, none ignored/filtered |
+| `dev/check-g4` | Serial full native suite, then same G4 gate |
 
-`dev/check-g4` runs the full native suite serially before the same G4 gate. CI
-runs native separately, so it uses `dev/check-g4-suite`. Do not substitute
-prebuilt binaries, relax the frozen oracle or add production fault flags.
-
-Temporary state belongs under `$HOME/.cache/tmp`; create that directory first.
-Use a fresh private job root. The runner supplies `CLI_UNDER_TEST` and
-`SCHEDULE_TEST_ROOT`, retires owned children and rejects changed binaries or
-leftover jobs. Pipe drains have two-second bounds; guarded fresh child checks
-have three-second bounds. These do not preempt synchronous filesystem calls.
-Abnormal process-group cleanup requires separate external supervision.
-
-Historical listener-refusal and timing failures remain unattributed. Preserve
-failed attempts separately from later passes. Loopback results do not establish
-public-network, Windows, IPv6, power-loss or performance guarantees.
+Create `$HOME/.cache/tmp`; use fresh private state. Runner supplies
+`CLI_UNDER_TEST` and `SCHEDULE_TEST_ROOT`. No prebuilt substitute, relaxed oracle
+or production fault flags. Pipe drains: 2 s; guarded child checks: 3 s. Filesystem
+calls remain unbounded. Abnormal group cleanup needs external supervision.
+Preserve failed attempts. Loopback tests establish no public-network,
+cross-platform, power-loss or performance guarantee.
 
 ## SDK replay
 
@@ -135,18 +97,13 @@ dev/check-sdk ../rustic-applesauce 22872545f7f987000586c97e7a74effe40296c75
 dev/check-sdk ../rustic-applesauce "$SDK_CANDIDATE"
 ```
 
-| Requirement | Check |
-|---|---|
-| Source | Committed CLI HEAD and exact local SDK commit; archives only |
-| Dependency | Preserve pin shape and features; change only archived SDK dependency/lock entry |
-| Features | Enabled `nip19` requires actual archive identities, direct normal SDK edge and shared bech32 dependency |
-| Receipt | `SDK_NIP19` retains full Cargo resolve; paired replay compares graphs and lock |
-| Cache | Fetch crates for selected Cargo target before offline replay |
-| Isolation | Rust 1.100.1, two jobs, separate temporary target under `$HOME/.cache/tmp` |
-| Results | Stable unique `SDK_SUITE` names, same test names/outcomes per pair, nonzero passes per suite |
-| Gates | All normal suites and fresh default-image G4; mock controls cannot prove compatibility |
-
-Temporary archives are removed on exit. Preserve output before cleanup.
+- Archive committed CLI + exact SDK revision; preserve features and lock scope.
+- Enabled `nip19`: verify archive identities, direct SDK edge and shared bech32;
+  compare full `SDK_NIP19` resolve and committed lock across both arms.
+- Cache selected-target dependencies first. Runner uses pinned Rust, two jobs and
+  isolated temporary targets. Save output before automatic archive cleanup.
+- Require identical suite names/outcomes, nonzero passes and fresh G4. Mocks do
+  not establish SDK compatibility.
 
 Run [mock controls](../dev/test-check-sdk.py) separately. No SDK checkout,
 build or network required.

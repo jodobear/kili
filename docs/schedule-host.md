@@ -2,7 +2,7 @@
 
 Linux, Python 3.11+. The [example](../examples/schedule_host.py) runs one job with
 an independently supplied policy. It holds no key and never infers permission
-from job contents. This is a trusted local integration, not a multi-user service.
+from job contents. Trusted local integration only.
 
 ```sh
 python3 examples/schedule_host.py --cli /trusted/kili \
@@ -33,8 +33,7 @@ writers, ancestor replacement and malicious storage are outside this trust model
 Import the module and call `await execute(cli, job, policy_path, signer=callback)`.
 The async callback receives a checked sign-request and returns a signed event.
 Without it, sign-later denies. Caller owns signer integration, cancellation,
-deadlines, identity and cleanup; CLI verifies signatures. Fixture callbacks prove
-IPC/verification only, not real signing.
+deadlines, identity and cleanup; CLI verifies signatures. Fixture callbacks do not prove real signing.
 
 | Authority checkpoint | Effect |
 |---|---|

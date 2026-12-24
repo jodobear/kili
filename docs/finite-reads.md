@@ -53,11 +53,9 @@ Event record:
 {"type":"event","event":{"id":"...","pubkey":"...","created_at":10,"kind":1,"tags":[],"content":"hello","sig":"..."},"sources":["ws://127.0.0.1:7777/"]}
 ```
 
-`event` contains all seven signed NIP-01 fields, including full content, tags and
-signature. SDK ignores unsigned extension fields. `sources` contains sorted
-canonical URLs that supplied verified matching copies retained by store.
-Join each source URL with its relay record. A source can supply valid notes and
-still have dirty evidence. No source borrows another source's EOSE.
+`event` preserves all seven signed fields; unsigned extensions are ignored.
+`sources` lists sorted canonical URLs supplying retained verified copies. Check
+each source's own relay row; a valid event does not imply a clean source.
 
 Relay record:
 
@@ -110,58 +108,32 @@ cleanup. Reads never sign, publish or grant scheduled execution.
 
 ## Filter, fetch, count and profile
 
-`filter` prints one JSON filter without an envelope or network operation.
-`fetch` uses the [finite JSONL schema](#results). Each event row pairs
-the signed `event` with its sorted `sources`. One `relay` row per URL follows
-in argument order. A clean empty result has only relay rows and exits 0.
+| Command | Selectors | Output |
+|---|---|---|
+| `filter` | Author/kind/limit and optional dates/tag | Raw filter JSON; offline |
+| `fetch` | Author/kind/limit, timeout, relays; optional dates/tag | Event rows, then relay rows |
+| `count` | Same author selection as fetch | Distinct selected IDs in one count row, then relay rows; not protocol COUNT |
+| `profile` | Author, timeout, relays only | SDK current kind-0 event, or clean miss; winner-specific sources |
 
-Keep verified event rows on partial results. Match each source URL to its
-relay row and check `clean`. Even if all relays are clean, a shared
-`retention_uncertain: true` means the store may have evicted events and
-forces exit 1. Check the exit status and reject truncated streams or missing
-relay rows before accepting the output.
-
-`count` emits one count record instead of events, then preserves all relay
-records. Author queries require `--author HEX --kind N --limit N`. Both
-`fetch` and `count` require a timeout and explicit relays.
-
-Optional `--since SEC` and `--until SEC` are inclusive unsigned 64-bit seconds.
-Zero is valid; inverted intervals refuse. One optional `--tag NAME VALUE` accepts
-one ASCII-letter name and one literal value up to 255 UTF-8 bytes, including empty
-d. Commas stay literal. A second --tag refuses even with a different name.
-
-Only `fetch` also accepts a root event ID instead of author and kind.
+| Optional selector | Rule |
+|---|---|
+| `--since SEC`, `--until SEC` | Inclusive u64 seconds; zero allowed, inverted interval refused |
+| `--tag NAME VALUE` | One occurrence total; ASCII-letter name, literal value up to 255 UTF-8 bytes; empty `d` allowed |
+| `fetch --replies-to HEX` | Kind 1 from any author with matching `e` tag; requires limit/timeout/relays; rejects author/kind/tag/date selectors |
 
 ```sh
 kili fetch --replies-to "$ROOT_HEX" --limit 20 --timeout-ms 10000 "$RELAY"
 ```
 
-Use the full 64-digit lowercase hex event ID. For WSS use
-`--public-read "$RELAY"` in place of the positional URL. This query requests
-kind 1 notes from any author with an `e` tag naming the root. It rejects
-author, kind, tag and time selectors. Kili verifies signatures and filter
-matches. A mention can match, and a parent may be missing.
+Root ID is 64 lowercase hex digits. Matching includes mentions, not verified
+ancestry. For ancestry, extract signed event objects into JSONL, retain source
+rows separately, then run:
 
-For ancestry checks, save the signed root separately. Extract each event
-object from the event records into a JSONL file. Keep the original source
-records for provenance. Run `kili thread inspect --root root.json --events
-notes.jsonl --limit 20` offline to verify the supplied parent chains.
+```sh
+kili thread inspect --root root.json --events notes.jsonl --limit 20
+```
 
-Count means distinct verified IDs selected after the shared limit in the retained
-store. Accepted-frame evidence includes duplicates; count does not. An empty clean
-selection gives zero. Missing/dirty peers keep valid partial output and exit 1.
-Coverage stays unknown. This is not protocol COUNT or a historical total.
-
-`profile --author HEX --timeout-ms MS URL...` sends kind 0/limit 1. It returns at most
-one signed event from the SDK current slot, with sightings for that event only.
-Malformed metadata content stays current; the command never substitutes older
-readable content. Lower ID wins a timestamp tie. Clean miss emits no event, while
-ordered relay evidence remains. Profile refuses other selectors.
-
-Use 1 to 8 distinct numeric-loopback ws URLs or replace each URL with
-`--public-read wss://host.name/`. See [public reads](#public-reads).
-Never mix the two. Limit 1..1000, timeout 1..60000 ms. No retries,
-implicit destinations, hints or checkpoint grants. Input errors exit 2 before contact. Partial, interrupted or output failure
-exits 1; clean result exits 0. The same verification, local filter admission, 8192
-store capacity, conservative retention reports and owner retirement apply across
-finite reads. Output is JSONL except raw offline filter JSON; diagnostics use stderr.
+Profile keeps malformed metadata content if it is the current event; no older
+fallback. Lower ID wins timestamp ties. Count deduplicates IDs; accepted-frame
+evidence does not. All network commands share [results](#results),
+[limits/exits](#bounds-and-exits) and [public-read rules](#public-reads).
