@@ -10,8 +10,8 @@ target behavior.
 arguments and stdin -> command -> relays or local work -> results -> stdout, stderr, exit code
 ```
 
-Kili runs one command and exits. It has no background process, shared state or
-plugin system.
+Kili runs one command and exits. It has no background process or plugin system. It
+keeps no state unless a command names a file.
 
 ## Who owns what
 
@@ -32,8 +32,8 @@ feature, add it to Applecider first. Cryptography comes from the `nostr` crate.
 | Arguments | Parsed by hand in `args.rs`, `finite.rs`, `offline.rs`, `pointers.rs`, `conversation.rs` and `schedule.rs` | One `clap` definition per command |
 | Help | Static text in `help.rs`, separate from the parser | Flag help comes from the definition. `help.rs` keeps examples and shared subjects. |
 | Errors | Mostly fixed strings, with no code or suggestion | One error type with `code`, `message` and `try` |
-| Output | JSON built in each command. `verify` and `publish` write through `live.rs`. | One writer for plain, `--json` and `-q` |
-| Exit codes | Chosen in each command | Worked out in one place from the relay results |
+| Output | JSON built in each command. Most commands write through `live.rs`. | One writer for plain, `--json` and `-q` |
+| Exit codes | Chosen in each command | Worked out in one place from relay and input results |
 | Relay setup | The same connection settings in `main.rs`, `live.rs` and `publish.rs` | One function |
 | Relay names | Exact loopback or `--public-read` addresses | One function that accepts what nak accepts |
 
@@ -42,10 +42,10 @@ feature, add it to Applecider first. Cryptography comes from the `nostr` crate.
 | Decision | Reason |
 |---|---|
 | Use `clap` for arguments | A trial handled `-h` as a tag filter, repeated flags, grouped help and "did you mean" in 2 ms per run. The current parser cannot name the flag it rejects. |
-| Raise the read message limit from 64 KiB to 1 MiB | One 70 kB event ended the read from a local relay and lost a small event with it. nak printed both. |
-| Use `WebSocketRelayFactory` for reads | It accepts any relay address. The current factory needs a grant for each public relay. |
-| Contact relays found in events or codes only at public addresses | An nevent from a stranger could otherwise point Kili at a private network. Relays the user names have no such limit. |
-| Keep each read in memory, up to 8,192 events | Kili needs all events to merge and sort them. Past the limit it says the result is incomplete and exits 5. |
+| Raise the read message limit from 64 KiB to 1 MiB | One 70 kB event ended the read from a local relay and lost a small event with it. nak printed both. `verify` and piped input need the same limit. |
+| Use `WebSocketRelayFactory` for relays the user names | It accepts any relay address. The current factory needs a grant for each public relay. |
+| Keep `ReadRelayFactory::public` for relays found in events or codes | It refuses private addresses. An nevent from a stranger could otherwise point Kili at a private network. |
+| Keep each read in memory, up to 8,192 events and 64 MiB | Kili needs all events to merge and sort them. Past a limit it says the result is incomplete and exits 5. Without a size limit, 1 MiB messages could use 8 GiB. `--paginate` prints each page and starts again. |
 | Share one send path between `event`, `publish` and `schedule` | An unknown result must mean the same thing everywhere, and nothing resends. |
 
 ## Changing a command

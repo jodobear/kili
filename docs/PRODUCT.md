@@ -54,7 +54,8 @@ When the two conflict, keep the shared default and add a flag for the other.
 
 The first commands gave Applecider a real consumer. They were not a decision
 about the final interface. Change them where they break the rules above. There
-is no published release, so no aliases or migration period are needed. Remove an
+is no published release, so no aliases or migration period are needed. Releases
+before 1.0 can still change commands and must say so in their notes. Remove an
 old command when `req` or `event` replaces it. Its name returns only with nak's
 meaning.
 
@@ -109,7 +110,8 @@ the loop of reading, signing, sending and testing before anything else.
 - `req` comes first because the other commands reuse its flags, errors and output.
 - `key`, `event` and `serve` come next. A developer can then work offline.
 - The first release follows, so nobody has to build Kili to use it.
-- `verify` and `id` already work, so matching nak's names there can wait.
+- `verify` comes with `req`, so the output of one pipes into the other.
+- `id` already works, so matching nak's names there can wait.
 - `count` waits for Applecider to send the request.
 - `schedule` gets no new features before the first release.
 

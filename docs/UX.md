@@ -135,6 +135,7 @@ help is good.
 
 Use 3 when no relay could be reached. Use 1 when Kili reached a relay but every
 relay failed, with no output and no unknown send. Use 5 for anything in between.
+For input lines, use 1 when every line failed and 5 when only some did.
 
 nak also uses 4 for a bad relay address and 123 for a bad input line. Kili uses
 2 and 5. A partial read exits 0 in nak, so a script that uses `set -e` may stop
@@ -184,11 +185,12 @@ relays and why each was chosen before sending.
 
 ## Keys
 
-Accept what nak accepts: `NOSTR_SECRET_KEY`, `--sec` with hex, nsec, ncryptsec
-or a bunker URL, and a password prompt. Differences from nak:
+Accept what nak accepts: `NOSTR_SECRET_KEY`, `--sec` with hex, nsec or
+ncryptsec, and a password prompt. Bunker URLs come with remote signers in step 8
+of the [roadmap](../README.md#roadmap). Differences from nak:
 
 - No default key.
-- Show the environment variable or a bunker first in help. A key passed with
+- Show the environment variable first in help. A key passed with
   `--sec` stays in shell history and is visible to other processes.
 - Never include a secret in an error, a report or a dry run.
 
@@ -207,7 +209,7 @@ or a bunker URL, and a password prompt. Differences from nak:
 2. Pipe the output into the next command.
 3. Repeat with one dead relay, one silent relay and one that rejects.
 4. Mistype a flag. Can you fix it from the message alone?
-5. Run without a terminal. Does it finish without waiting?
+5. Run without a terminal and with stdin closed. Does it finish without waiting?
 6. Run it 15 times against the same relays. Is the output identical?
 7. Count the commands and output bytes for the task. Did either grow?
 

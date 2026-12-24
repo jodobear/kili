@@ -17,7 +17,8 @@ cargo build --locked
 target/debug/kili --help
 ```
 
-Start the scripted test relay and copy the `url` it prints:
+Start the scripted test relay and copy the `url` it prints. It runs until you
+type `stop` or close its stdin:
 
 ```sh
 target/debug/kili serve --scenario relay/scenarios/read.json
@@ -35,20 +36,20 @@ target/debug/kili req \
 
 | Task | Status | Today | Planned |
 |---|---|---|---|
-| Read events | Partial | [`req`](docs/req.md) for one author and one kind | Any nak filter |
+| Read events | Partial | [`req`](docs/req.md) for one author and one kind. [`fetch`](docs/finite-reads.md) adds dates, one tag and replies to a note. | Any nak filter |
 | Watch new events | Partial | [`req --live`](docs/live-req.md), local relays only | `req --stream` on any relay |
 | Verify events | Works | [`verify`](docs/verify.md) | Silent when valid, as in nak |
 | Convert identifiers | Works | [`id`](docs/offline.md#public-pointers) for public ones | `encode` and `decode` |
 | Filter events | Partial | [`filter`](docs/finite-reads.md) prints a filter | `filter` matches events, `req --bare` prints |
 | Count events | Partial | [`count`](docs/finite-reads.md) downloads, then counts | Ask the relay for the count |
 | Show a profile | Partial | [`profile`](docs/finite-reads.md) by hex key, as a signed event | Names and readable output |
-| Look up an nevent or a name | Not yet | `id preview` prints the filter for an nevent or naddr | `fetch` |
+| Look up an nevent or a name | Not yet | `id preview` prints the filter for an nevent or naddr | `fetch` with nak's meaning |
 | Create keys and sign | Not yet | [`draft`](docs/offline.md) prepares unsigned events | `key` and `event` |
 | Send events | Partial | [`publish`](docs/publish.md) for signed events, local relays only | `event` to any relay |
 | Run a test relay | Partial | [`serve --scenario`](relay/README.md) replays a script | `serve` stores events in memory |
 | Find a user's relays | Not yet | | `relays`, `outbox list` and `relay` |
 | Check a reply thread | Works | [`thread inspect`](docs/offline.md#replies-and-thread-inspection), offline | Stays |
-| Schedule a send | Works | [`schedule`](docs/schedule.md) on Linux, local relays only | Stays |
+| Schedule a send | Works | [`schedule`](docs/schedule.md) on Linux, local relays only. Each run needs fresh authorization. | Stays |
 
 Limits today:
 
@@ -57,6 +58,7 @@ Limits today:
 - Public relays need `--public-read wss://host.name/`, and only for `req`,
   `fetch`, `count` and `profile`. The relay sees your IP address and filter.
 - Exit 0 means complete, 1 means failed or partial, and 2 means bad input.
+  `serve` also exits 2 when the relay fails.
 - If a send has an `unknown` result, the relay may have the event. Do not
   resend it automatically.
 
@@ -64,13 +66,13 @@ Limits today:
 
 | Step | Commands | Done when |
 |---|---|---|
-| 1. Basic reads (next) | `req`, `--version` | nak's filter flags and relay names work. Output is plain events or `--json`. Errors and exit codes have their final form. |
-| 2. Full reads | `req --stream`, `help` | Live reads work on any relay. `req` takes filters on stdin and dates in words. `kili help` covers shared subjects. |
+| 1. Basic reads (next) | `req`, `verify`, `--version` | nak's filter flags, `--bare` and relay addresses work. Output is plain events or `--json`, and pipes into `verify`. Errors and exit codes have their final form. |
+| 2. Full reads | `req --stream`, `req --paginate`, `help` | Live reads work on any relay and keep checkpoints. `req` takes filters on stdin and dates in words. `kili help` covers shared subjects. |
 | 3. Write | `key`, `event` | You can create a key, sign, preview with `--dry-run` and send to a named relay. |
 | 4. Test locally | `serve` | You can start a relay, sign, send and read back with no network. |
 | First release | | You can install a prebuilt binary without Rust. |
-| 5. Inspect | `encode`, `decode`, `verify`, `filter` | They accept and print what nak does. |
-| 6. Look up | `fetch`, `profile`, `relays`, `outbox list`, `relay`, `count` | An nevent or a name is enough to find an event or a user. `count` needs Applecider support first. |
+| 5. Inspect | `encode`, `decode`, `filter` | They accept and print what nak does. |
+| 6. Look up | `fetch`, `profile`, `relays`, `outbox list`, `relay`, `count` | An nevent or a name is enough to find an event or a user. `req` accepts names and `--outbox`. `count` needs Applecider support first. |
 | 7. Post | `publish` | You can post or reply from text, and Kili shows the relays it picks. |
 | 8. More of nak | Remote signers, relay login, encryption, sync | Someone needs them. See the [nak map](docs/NAK.md#next-group). |
 
@@ -78,8 +80,19 @@ For every step:
 
 - Ship help, tests and the matching [nak recipes](docs/NAK.md#recipes).
 - Give a new agent only `kili --help` and a task. Fix what it guesses wrong.
-- Remove the commands it replaces. Step 1 removes today's `fetch`, `filter` and
-  `count`. Step 3 removes today's `publish`. Each name returns with nak's meaning.
+- Remove the commands it replaces, as listed below. A nak name returns only with
+  nak's meaning.
+
+| Step | Removes | Use instead |
+|---|---|---|
+| 1 | Today's `fetch`, `filter` and `count` | `req`, `req --bare`, and `req` piped to `wc -l` |
+| 2 | `req --live` | `req --stream` |
+| 3 | Today's `publish`, and `draft` for plain events | `event`, and `event --no-sign` |
+| 5 | `id`, except `id preview` | `encode` and `decode` |
+| 6 | `id preview` | `fetch` |
+| 7 | `draft reply`, `draft reaction` and `draft repost` | `publish` and `event` |
+
+Releases before 1.0 can change commands. The release notes list each change.
 
 `schedule` stays as it is until the first release.
 
