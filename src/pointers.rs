@@ -97,7 +97,30 @@ fn inspect(code: &str) -> Result<Value, Error> {
     }
     Ok(json!({"type":"identifier", "format":prefix, "value":validate(&prefix, &bytes)?}))
 }
+fn preview(code: &str) -> Result<Value, Error> {
+    let result = || -> Result<Value, Error> {
+        let policy = inspect(code)?;
+        if !matches!(policy["format"].as_str(), Some("nevent" | "naddr")) {
+            return Err("lookup target required".into());
+        }
+        let pointer = applecider::pointer::decode(code)?;
+        if pointer.has_unknown_fields {
+            return Err("unsupported pointer extension".into());
+        }
+        Ok(
+            json!({"type":"lookup-preview", "filter":pointer.target.filter(), "relay_hints":pointer.relay_hints}),
+        )
+    };
+    result().map_err(|_| "invalid public lookup pointer; use kili id --help".into())
+}
+
 pub(super) fn execute(args: &[String]) -> Result<Value, Error> {
+    if args.first().is_some_and(|verb| verb == "preview") {
+        let [_, code] = args else {
+            return Err("expected kili id preview POINTER; use kili id --help".into());
+        };
+        return preview(code);
+    }
     if let [verb, code] = args
         && verb == "inspect"
     {
@@ -199,6 +222,122 @@ mod tests {
         assert!(inspect(&secret).is_err());
     }
     #[test]
+    fn preview_boundaries_and_literal_constraints() {
+        let id = [7u8; 32];
+        let key =
+            PublicKey::from_hex("79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")
+                .unwrap();
+        let code = |prefix: &str, bytes: &[u8]| {
+            bech32::encode::<Bech32>(Hrp::parse(prefix).unwrap(), bytes).unwrap()
+        };
+        let mut event = vec![0, 32];
+        event.extend(id);
+        assert_eq!(
+            preview(&code("nevent", &event)).unwrap(),
+            json!({"type":"lookup-preview","filter":{"ids":["07".repeat(32)]},"relay_hints":[]})
+        );
+        let mut constrained = event.clone();
+        constrained.extend([2, 32]);
+        constrained.extend(key.as_bytes());
+        constrained.extend([3, 4, 0, 0, 255, 255]);
+        assert_eq!(
+            preview(&code("nevent", &constrained)).unwrap()["filter"],
+            json!({"ids":["07".repeat(32)],"authors":[key.to_hex()],"kinds":[65535]})
+        );
+        let mut ordered = event.clone();
+        for hint in ["wss://z.example/", "wss://a.example/", "wss://z.example/"] {
+            ordered.extend([1, hint.len() as u8]);
+            ordered.extend(hint.as_bytes());
+        }
+        assert_eq!(
+            preview(&code("nevent", &ordered)).unwrap()["relay_hints"],
+            json!(["wss://z.example/", "wss://a.example/", "wss://z.example/"])
+        );
+        let hint = b"wss://example.test/";
+        let mut eight = event.clone();
+        for _ in 0..8 {
+            eight.extend([1, hint.len() as u8]);
+            eight.extend(hint);
+        }
+        assert_eq!(
+            preview(&code("nevent", &eight)).unwrap()["relay_hints"]
+                .as_array()
+                .unwrap()
+                .len(),
+            8
+        );
+        eight.extend([1, hint.len() as u8]);
+        eight.extend(hint);
+        assert!(preview(&code("nevent", &eight)).is_err());
+        let mut long = event.clone();
+        for n in [200, 200, 191] {
+            let mut text = hint.to_vec();
+            text.resize(n, b'a');
+            long.extend([1, n as u8]);
+            long.extend(text);
+        }
+        let accepted = code("nevent", &long);
+        assert_eq!(accepted.len(), 1023);
+        assert!(preview(&accepted).is_ok());
+        let oversized = accepted.clone() + "a";
+        assert_eq!(oversized.len(), 1024);
+        assert!(preview(&oversized).is_err());
+        let mut extension = event.clone();
+        extension.extend([9, 0]);
+        let unknown = code("nevent", &extension);
+        assert!(unknown.len() < 1023);
+        assert!(preview(&unknown).is_err());
+        let mut address = vec![0, 0, 2, 32];
+        address.extend(key.as_bytes());
+        address.extend([3, 4, 0, 0, 117, 71]);
+        assert_eq!(
+            preview(&code("naddr", &address)).unwrap()["filter"],
+            json!({"authors":[key.to_hex()],"kinds":[30023],"#d":[""]})
+        );
+        let identifier = "é".repeat(127) + "a";
+        assert_eq!(identifier.len(), 255);
+        let mut largest = vec![0, 255];
+        largest.extend(identifier.as_bytes());
+        largest.extend(&address[2..]);
+        assert!(preview(&code("naddr", &largest)).is_ok());
+        let mut overflow = constrained.clone();
+        let n = overflow.len();
+        overflow[n - 4..].copy_from_slice(&[0, 1, 0, 0]);
+        assert!(preview(&code("nevent", &overflow)).is_err());
+        for tail in [
+            vec![9, 0],
+            vec![0, 32],
+            vec![2, 31],
+            vec![2, 32],
+            vec![1, 1, 255],
+        ] {
+            let mut bad = event.clone();
+            bad.extend(tail);
+            if bad.ends_with(&[2, 31]) {
+                bad.extend([0; 31]);
+            } else if bad.ends_with(&[2, 32]) {
+                bad.extend([255; 32]);
+            }
+            assert!(preview(&code("nevent", &bad)).is_err());
+        }
+        let mut duplicate = event.clone();
+        duplicate.extend(&event);
+        assert!(preview(&code("nevent", &duplicate)).is_err());
+        assert!(preview(&code("nevent", &[])).is_err());
+        for bad in [
+            "ws://user@example.test/",
+            "wss://example.test/#fragment",
+            "wss://example.test/ bad",
+        ] {
+            let mut bytes = event.clone();
+            bytes.extend([1, bad.len() as u8]);
+            bytes.extend(bad.as_bytes());
+            assert!(preview(&code("nevent", &bytes)).is_err());
+        }
+        assert!(preview(&accepted.to_uppercase()).is_err());
+    }
+
+    #[test]
     fn pointer_boundaries_and_parser_refusals() {
         let key = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
         let mut a = args(&[
@@ -266,6 +405,7 @@ mod tests {
             "valid checksum witness"
         );
         assert!(inspect(&malformed).is_err(), "nonzero padding accepted");
+        assert!(preview(&malformed).is_err());
 
         let bad = bech32::encode::<bech32::Bech32m>(
             Hrp::parse("nevent").unwrap(),
@@ -273,5 +413,6 @@ mod tests {
         )
         .unwrap();
         assert!(inspect(&bad).is_err());
+        assert!(preview(&bad).is_err());
     }
 }

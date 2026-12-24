@@ -369,6 +369,154 @@ mod public_pointer_checks {
             .unwrap()
     }
     #[tokio::test]
+    async fn preview_exact_offline_filters_and_inert_ordered_hints() {
+        use serde_json::json;
+        let vectors: Value =
+            serde_json::from_str(include_str!("../fixtures/public-pointers.json")).unwrap();
+        for row in vectors["good"].as_array().unwrap() {
+            let code = row["code"].as_str().unwrap();
+            let prefix = row["decoded"]["type"].as_str().unwrap();
+            let data = &row["decoded"]["data"];
+            let out = run(&["id", "preview", code]).await;
+            if prefix == "nprofile" {
+                assert_eq!(out.status.code(), Some(2));
+                assert!(out.stdout.is_empty());
+                continue;
+            }
+            let mut filter = json!({});
+            if prefix == "nevent" {
+                filter["ids"] = json!([data["id"]]);
+                if let Some(author) = data.get("author") {
+                    filter["authors"] = json!([author]);
+                }
+                if let Some(kind) = data.get("kind") {
+                    filter["kinds"] = json!([kind]);
+                }
+            } else {
+                filter = json!({"authors":[data["pubkey"]],"kinds":[data["kind"]],"#d":[data["identifier"]]});
+            }
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(out.stderr.is_empty());
+            assert_eq!(out.stdout.iter().filter(|b| **b == b'\n').count(), 1);
+            assert_eq!(
+                serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+                json!({"type":"lookup-preview","filter":filter,"relay_hints":data["relays"]})
+            );
+        }
+        for code in vectors["bad"].as_array().unwrap() {
+            let out = run(&["id", "preview", code.as_str().unwrap()]).await;
+            assert_eq!(out.status.code(), Some(2));
+            assert!(out.stdout.is_empty());
+            assert!(!String::from_utf8_lossy(&out.stderr).contains(code.as_str().unwrap()));
+        }
+    }
+
+    #[tokio::test]
+    async fn preview_listener_positive_control_and_no_contact() {
+        use tokio::{
+            net::{TcpListener, TcpStream},
+            time::Duration,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        // Observe a real permitted connection first; an inert observer cannot pass.
+        let client = TcpStream::connect(address).await.unwrap();
+        let (peer, _) = timeout(Duration::from_secs(1), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        drop((client, peer));
+        let hint = format!("ws://{address}/inert");
+        let out = run(&[
+            "id",
+            "nevent",
+            super::AUTHOR,
+            "--relay",
+            &hint,
+            "--relay",
+            &hint,
+        ])
+        .await;
+        assert_eq!(out.status.code(), Some(0));
+        let encoded: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let out = run(&["id", "preview", encoded["value"].as_str().unwrap()]).await;
+        assert_eq!(out.status.code(), Some(0));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+            serde_json::json!({"type":"lookup-preview","filter":{"ids":[super::AUTHOR]},"relay_hints":[hint,hint]})
+        );
+        assert!(
+            timeout(Duration::from_millis(100), listener.accept())
+                .await
+                .is_err(),
+            "hint contacted"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn preview_help_usage_and_broken_output() {
+        for args in [
+            vec!["id", "preview"],
+            vec!["id", "preview", "nsec1private-marker"],
+            vec!["id", "preview", "bad", "extra"],
+        ] {
+            let out = run(&args).await;
+            assert_eq!(out.status.code(), Some(2));
+            assert!(out.stdout.is_empty());
+            assert!(!String::from_utf8_lossy(&out.stderr).contains("nsec1private-marker"));
+        }
+        for args in [
+            vec!["id", "preview"],
+            vec!["id", "preview", "private-marker", "extra"],
+        ] {
+            let out = run(&args).await;
+            assert_eq!(out.status.code(), Some(2));
+            assert!(out.stdout.is_empty());
+            let diagnostic = String::from_utf8(out.stderr).unwrap();
+            assert!(diagnostic.contains("expected kili id preview POINTER"));
+            assert!(!diagnostic.contains("private-marker"));
+        }
+        let out = run(&["id", "--help"]).await;
+        assert_eq!(out.status.code(), Some(0));
+        assert!(
+            String::from_utf8(out.stdout)
+                .unwrap()
+                .contains("id preview POINTER")
+        );
+        let vectors: Value =
+            serde_json::from_str(include_str!("../fixtures/public-pointers.json")).unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_kili"))
+            .args([
+                "id",
+                "preview",
+                vectors["good"][0]["code"].as_str().unwrap(),
+            ])
+            .stdin(Stdio::piped())
+            .stdout(
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open("/dev/full")
+                    .unwrap(),
+            )
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let _held = child.stdin.take();
+        let out = timeout(Duration::from_secs(3), child.wait_with_output())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+    }
+
+    #[tokio::test]
     async fn public_pointer_vectors_are_offline_exact_and_roundtrip() {
         let vectors: Value =
             serde_json::from_str(include_str!("../fixtures/public-pointers.json")).unwrap();
