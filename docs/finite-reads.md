@@ -1,19 +1,14 @@
 # Finite reads
 
-This page describes current behavior. `req` will change to match nak. See
-[command design](UX.md).
+Read verified events from explicitly named relays. For streaming and checkpoints,
+see [live req](live-req.md).
 
-For `req --live`, see [live contract](live-req.md). This page covers finite mode.
-
-```text
-kili req --author HEX --kind KIND --limit N --timeout-ms MS URL [URL ...]
+```sh
+kili req --author "$AUTHOR" --kind 1 --limit 10 --timeout-ms 3000 "$URL"
+kili fetch --author "$AUTHOR" --kind 1 --limit 10 --timeout-ms 3000 "$URL"
 ```
 
-All four options required exactly once. Options may appear between URLs.
-Unknown flags, missing values, repeated filter or timeout options and duplicate URLs fail
-before any connection. Non-UTF-8 OS arguments also fail before contact with
-generic diagnostic and exit 2. No stdin filters, config files or ambient destinations.
-`--help`, `-h` and `req --help` print stable help, exit 0.
+## Inputs
 
 | Input | Accepted |
 |---|---|
@@ -24,50 +19,32 @@ generic diagnostic and exit 2. No stdin filters, config files or ambient destina
 | Relays | 1..=8 distinct explicit URLs |
 | Loopback URL | `ws://127.0.0.1:PORT/` or `ws://[::1]:PORT/`, port 1..=65535 |
 
-Loopback uses neither DNS nor TLS. All modes reject redirects, credentials,
-non-root paths, query strings and fragments.
-IPv6 loopback requires local IPv6 support. Leading decimal zeroes accepted.
-URLs canonicalize through SDK relay identity; port 80 becomes implicit in output.
+- Finite `req` requires `--author`, `--kind`, `--limit` and `--timeout-ms`
+  exactly once. Reject unknown flags, repeated singleton options, duplicate
+  destinations and non-UTF-8 arguments before contact. Multiple `--public-read`
+  grants are allowed. Other commands use the selectors listed below.
+  No stdin filters or ambient relays.
+- Loopback URLs require an explicit port. Reject credentials, redirects, paths,
+  queries and fragments. Port 80 becomes implicit in canonical output.
+- Each peer receives one concurrent request. Deadline includes connection setup.
+  No retries. Verify/filter locally; select at most N distinct retained events
+  across peers, newest first then ascending ID.
 
 ## Public reads
 
-For finite `req`, `fetch`, `count` or `profile`, replace each positional URL with
-`--public-read wss://host.name/`. Each flag grants one destination for this
-invocation. Use 1 to 8 distinct lowercase DNS names, a trailing slash and no
-explicit port. Mixing public and loopback destinations fails before contact.
+Replace each positional URL with `--public-read wss://host.name/` for finite
+`req`, `fetch`, `count` or `profile`. Use 1 to 8 distinct lowercase DNS names,
+trailing slash, no explicit port. Never mix public and loopback destinations.
 
-```sh
-kili req --author "$AUTHOR" --kind 1 --limit 5 --timeout-ms 10000 --public-read "$RELAY"
-```
-
-Set `AUTHOR` to a public author key and `RELAY` to an approved WSS URL.
-The relay sees your IP and filter. The SDK checks every resolved address and
-verifies the TLS certificate for the requested hostname. Only public addresses
-qualify. Kili sends no AUTH and follows no relay hints. Use the ordered relay
-records to distinguish failures and clean misses. Live reads, checkpoints,
-publication and scheduling never accept a public read grant.
+The relay sees your IP and filter. The SDK checks resolved addresses and TLS
+hostname; only public addresses qualify. No AUTH or routing from hints. This grant
+never authorizes live reads, checkpoints, publication or scheduling.
 
 ## Results
 
-Each peer gets one concurrent finite request with author, kind and wire limit.
-No retries. Deadline covers its request, including connection setup.
-Relay limits remain advisory. CLI filters and verifies received events locally,
-deduplicates IDs, then selects at most N retained events across peers.
-Public SDK owns signature/ID verification, store admission, source sightings and
-selection. Order: newest `created_at` first, ascending event ID on ties.
-Each process starts with an empty store. No persistence.
-
-Stdout contains JSONL only. Each record flushes before next record.
-CLI waits for every source to end before writing sorted events, then writes
-one relay record per URL in argument order. Content remains JSON escaped.
-JSONL escapes C0 controls, DEL and C1 controls. Only record-separating newlines
-remain raw. JSON decoding restores exact event content, tags, signed fields and
-diagnostic strings, including literal backslash sequences. Ordinary Unicode stays
-UTF-8. CLI changes serialization spelling only, never signed event values.
-Stderr contains human diagnostics; untrusted text cannot inject raw terminal controls.
-Stderr writes are best effort. A write failure keeps operation's exit code and
-does not suppress valid partial JSONL. Usage stays 2; runtime/output errors stay 1;
-clean results stay 0.
+Wait for every source, then emit sorted event rows and one relay row per URL in
+argument order. Preserve verified rows on partial failure. Check process exit and
+all relay rows before treating output as complete. Stderr is diagnostic only.
 
 Event record:
 
@@ -75,11 +52,9 @@ Event record:
 {"type":"event","event":{"id":"...","pubkey":"...","created_at":10,"kind":1,"tags":[],"content":"hello","sig":"..."},"sources":["ws://127.0.0.1:7777/"]}
 ```
 
-`event` contains all seven signed NIP-01 fields, including full content, tags and
-signature. SDK ignores unsigned extension fields. `sources` contains sorted
-canonical URLs that supplied verified matching copies retained by store.
-Join each source URL with its relay record. A source can supply valid notes and
-still have dirty evidence. No source borrows another source's EOSE.
+`event` preserves all seven signed fields; unsigned extensions are ignored.
+`sources` lists sorted canonical URLs supplying retained verified copies. Check
+each source's own relay row; a valid event does not imply a clean source.
 
 Relay record:
 
@@ -92,120 +67,70 @@ Relay record:
 | `end` | `eose`, `timeout`, `closed` or `failure` |
 | `error` | Null on EOSE; escaped relay reason or diagnostic otherwise |
 | `clean` | EOSE with zero invalid, unmatched, undecodable, dropped and future-dated counts |
-| `coverage` | Always `unknown`; EOSE never establishes historical or network coverage |
+| `coverage` | Always `unknown`; EOSE does not prove complete history |
 | `retention_uncertain` | Total accepted frame count exceeds 8192; possible eviction |
 | `accepted` | Verified matching frames store accepted, including duplicate IDs |
 | `invalid` | Matching decoded events failing ID/signature/encoding verification |
-| `unmatched` | Decoded events outside author/kind filter; SDK skips verification |
+| `unmatched` | Decoded events outside the requested filter; not verified |
 | `undecodable` | Matching subscription EVENT objects SDK could not decode |
 | `dropped` | Verified matching events refused by full store |
 | `future_dated` | SDK profile rejection count; kind-1 path leaves zero |
 | `id_mismatch` | Subset of invalid with wrong computed ID |
 | `id_mismatch_control` | Subset of ID mismatches with nonstandard control escapes |
 
-Admission failure emits `failure`, `clean:false`, diagnostic and evidence flags;
-counts absent because no SDK report exists. Consumers must allow absent counts.
-Relay diagnostic strings have no stable machine grammar. Use `end` and counts.
-Malformed non-EVENT protocol frames, unrelated subscription replies and unknown
-messages can be ignored by SDK; clean does not certify all wire traffic.
-
-EOSE following invalid events stays `end:eose, clean:false`. A clean source
-remains separately clean when another source times out. Accepted notes survive
-source failure. Event records alone never establish clean completion.
+- Admission failure emits `failure`, `clean:false` and a diagnostic; counts may be
+  absent. Match `end` and counts, not diagnostic wording.
+- `clean` describes this request, not all wire traffic; unrelated frames may be ignored.
+- Output escapes terminal controls while preserving decoded signed values. Each
+  JSONL row flushes separately. Failed stdout may leave a truncated stream;
+  failed diagnostic writes do not discard valid partial output.
 
 ## Bounds and exits
 
-8 concurrent reads; 8192 stored events; 64 KiB per WebSocket message/frame.
-SDK connection and operation queues each hold 256 entries. Loss ends affected
-read as failure. Oversize messages fail transport. SDK store may evict oldest
-insertions after 8192 distinct events. CLI conservatively marks all reports
-`retention_uncertain:true` when accepted counts exceed 8192, including duplicates.
-This flag forces exit 1 even when each relay's evidence remains clean.
-Selection then covers retained events only. No global-newest claim after eviction.
-
-Timeout is an operation deadline, not a strict process runtime bound.
-Verification and scheduling can delay timers. Cleanup joins both SDK and
-network drivers. WebSocket close handshake waits at most 250 ms per peer.
-SDK refresh leases stop before driver joins. Ctrl-C cancels reads, joins owners,
-prints diagnostic, exits 1 without result records. Stdin EOF has no effect.
-SIGKILL and external process termination cannot guarantee graceful teardown.
-
-| Exit | Meaning |
+| Bound | Value / behavior |
 |---|---|
-| 0 | All source evidence clean, no retention uncertainty; empty result allowed |
-| 2 | Usage rejected before contact; no JSONL |
-| 1 | Partial result, failed source, retention uncertainty, interruption or output/I/O failure |
+| Concurrent reads / stored events | 8 / 8192 |
+| WebSocket frame or message | 65536 bytes; excess fails transport |
+| Connection and operation queues | 256 entries each; loss fails affected read |
+| Retention | Possible eviction forces exit 1, even when relay rows are clean |
+| Cleanup | Retire leases, join drivers; close handshake up to 250 ms per peer |
+| Exit 0 | All sources clean, no retention uncertainty; empty allowed |
+| Exit 1 | Partial/failure, retention uncertainty, interruption or output error |
+| Exit 2 | Usage refused before contact; no JSONL |
 
-Broken stdout can leave a truncated record or incomplete stream. Check process
-exit and require one relay record per requested URL before accepting completion.
-Sources already shut down before stdout writes, including failure writes.
-
-## Scope and nak differences
-
-Finite requests read from loopback peers or explicitly authorized WSS relays.
-Compared with nak-style workflows, Kili requires explicit bounded author/kind
-filters, verifies received notes and reports source outcomes as structured JSONL.
-Finite reads reject arbitrary filter JSON and implicit relays. They never sign,
-publish, or start a scheduled job.
-
-Pinned Applecider revision:
-`22872545f7f987000586c97e7a74effe40296c75`.
-No SDK internals or local SDK edits.
+No global-newest guarantee after eviction. Each process starts with an empty
+store. Timeout is not a strict process-runtime bound. Ctrl-C joins owners and
+exits 1 without result rows; stdin EOF has no effect. SIGKILL cannot guarantee
+cleanup.
 
 ## Filter, fetch, count and profile
 
-`filter` prints one JSON filter without an envelope or network operation.
-`fetch` uses the [finite JSONL schema](#results). Each event row pairs
-the signed `event` with its sorted `sources`. One `relay` row per URL follows
-in argument order. A clean empty result has only relay rows and exits 0.
+| Command | Selectors | Output |
+|---|---|---|
+| `filter` | Author/kind/limit and optional dates/tag | Raw filter JSON; offline |
+| `fetch` | Author/kind/limit, timeout, relays; optional dates/tag | Event rows, then relay rows |
+| `count` | Same author selection as fetch | Distinct selected IDs in one count row, then relay rows; not protocol COUNT |
+| `profile` | Author, timeout, relays only | SDK current kind-0 event, or clean miss; winner-specific sources |
 
-Keep verified event rows on partial results. Match each source URL to its
-relay row and check `clean`. Even if all relays are clean, a shared
-`retention_uncertain: true` means the store may have evicted events and
-forces exit 1. Check the exit status and reject truncated streams or missing
-relay rows before accepting the output.
-
-`count` emits one count record instead of events, then preserves all relay
-records. Author queries require `--author HEX --kind N --limit N`. Both
-`fetch` and `count` require a timeout and explicit relays.
-
-Optional `--since SEC` and `--until SEC` are inclusive unsigned 64-bit seconds.
-Zero is valid; inverted intervals refuse. One optional `--tag NAME VALUE` accepts
-one ASCII-letter name and one literal value up to 255 UTF-8 bytes, including empty
-d. Commas stay literal. A second --tag refuses even with a different name.
-
-Only `fetch` also accepts a root event ID instead of author and kind.
+| Optional selector | Rule |
+|---|---|
+| `--since SEC`, `--until SEC` | Inclusive u64 seconds; zero allowed, inverted interval refused |
+| `--tag NAME VALUE` | One occurrence total; ASCII-letter name, literal value up to 255 UTF-8 bytes; empty `d` allowed |
+| `fetch --replies-to HEX` | Kind 1 from any author with matching `e` tag; requires limit/timeout/relays; rejects author/kind/tag/date selectors |
 
 ```sh
 kili fetch --replies-to "$ROOT_HEX" --limit 20 --timeout-ms 10000 "$RELAY"
 ```
 
-Use the full 64-digit lowercase hex event ID. For WSS use
-`--public-read "$RELAY"` in place of the positional URL. This query requests
-kind 1 notes from any author with an `e` tag naming the root. It rejects
-author, kind, tag and time selectors. Kili verifies signatures and filter
-matches. A mention can match, and a parent may be missing.
+Root ID is 64 lowercase hex digits. Matching includes mentions, not verified
+ancestry. For ancestry, extract signed event objects into JSONL, retain source
+rows separately, then run:
 
-For ancestry checks, save the signed root separately. Extract each event
-object from the event records into a JSONL file. Keep the original source
-records for provenance. Run `kili thread inspect --root root.json --events
-notes.jsonl --limit 20` offline to verify the supplied parent chains.
+```sh
+kili thread inspect --root root.json --events notes.jsonl --limit 20
+```
 
-Count means distinct verified IDs selected after the shared limit in the retained
-store. Accepted-frame evidence includes duplicates; count does not. An empty clean
-selection gives zero. Missing/dirty peers keep valid partial output and exit 1.
-Coverage stays unknown. This is not protocol COUNT or a historical total.
-
-`profile --author HEX --timeout-ms MS URL...` sends kind 0/limit 1. It returns at most
-one signed event from the SDK current slot, with sightings for that event only.
-Malformed metadata content stays current; the command never substitutes older
-readable content. Lower ID wins a timestamp tie. Clean miss emits no event, while
-ordered relay evidence remains. Profile refuses other selectors.
-
-Use 1 to 8 distinct numeric-loopback ws URLs or replace each URL with
-`--public-read wss://host.name/`. See [public reads](#public-reads).
-Never mix the two. Limit 1..1000, timeout 1..60000 ms. No retries,
-implicit destinations, hints or checkpoint grants. Input errors exit 2 before contact. Partial, interrupted or output failure
-exits 1; clean result exits 0. The same verification, local filter admission, 8192
-store capacity, conservative retention reports and owner retirement apply across
-finite reads. Output is JSONL except raw offline filter JSON; diagnostics use stderr.
+Profile keeps malformed metadata content if it is the current event; no older
+fallback. Lower ID wins timestamp ties. Count deduplicates IDs; accepted-frame
+evidence does not. All network commands share [results](#results),
+[limits/exits](#bounds-and-exits) and [public-read rules](#public-reads).

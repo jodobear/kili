@@ -1,109 +1,124 @@
-# Independent foreground host authorization
+# Host authorization
 
-The Linux Python 3.11+ [host example](../examples/schedule_host.py) runs one
-foreground job through a caller-selected trusted CLI binary. It never creates
-permission from job contents, launches a signer, handles keys or retries a send.
-The caller controls the policy file and all its ancestor directories separately
-from the job and its inputs. Do not store policy beneath the job. Missing,
-malformed, duplicate-field, nonprivate or expired policy denies execution.
-This is a local trusted-host example, not a multi-user authorization service.
-
-Policy is one private caller-owned JSON file with exactly these fields:
-
-```json
-{"version":1,"allow":false,"mode":"signed","id":"EXPECTED_EVENT_ID","pubkey":"EXPECTED_PUBLIC_KEY","draft":{"pubkey":"EXPECTED_PUBLIC_KEY","created_at":1700000000,"kind":1,"tags":[],"content":"caller-approved text"},"due":0,"expires":18446744073709551615,"relays":["ws://127.0.0.1:17777/"],"not_before":0,"not_after":0}
-```
-
-This default-deny template is not executable permission. The caller must supply
-independently approved exact ID, public key, original five-field draft, ordered
-canonical destinations and job window. IDs and keys are lowercase 64-digit hex.
-Set `allow` to true and choose a current `[not_before, not_after)` permission
-window only after authorization. Copying these values from `schedule show` does
-not establish independent permission. `not_after` is separate from job expiry.
-Replace policy atomically when permissions change. File group/other access is
-refused. Hostile same-UID writers, ancestor replacement and malicious storage
-remain outside the trust model.
-
-For a pre-signed job:
+Linux, Python 3.11+. The [example](../examples/schedule_host.py) runs one job with
+an independently supplied policy. It holds no key and never derives permission
+from job contents. Caller controls the host and filesystem.
 
 ```sh
 python3 examples/schedule_host.py --cli /trusted/kili \
   --job /private/jobs/note --policy /private/authority/note.json
 ```
 
-For sign-later, a trusted Python host imports the module and calls
-`await execute(cli, job, policy_path, signer=callback)`. The async callback receives
-one independently checked sign-request and returns a signed event from the
-caller's signer integration. The example opens no signer and stores no key.
-Without a callback, sign-later denies. The caller owns callback cancellation,
-external signer deadlines, identity and cleanup; signature verification remains
-in the CLI. An event fixture callback is suitable for local tests only.
+## Policy
 
-Preflight refusal reports `{"type":"host","error":"denied"}`. Once dispatch
-may have occurred, timeout, I/O or invalid terminal evidence reports
-`{"type":"host","error":"inspection-required"}`. This is uncertainty, never
-permission to resend. Inspect durable job evidence; missing host output also
-requires inspection.
+Default-deny template; fill independently approved values before enabling:
 
-Each invocation reloads authority, checks `show` against it, and refuses jobs
-that are no longer scheduled. Grants come from policy, not the inspected job.
-Authority is reloaded immediately before dispatch. Sign-later additionally
-reloads before calling the signer callback and before releasing its response.
-Any policy difference or expiry denies. Revocation after dispatch cannot unsend
-bytes or continuously revoke an active destination pass. The CLI's existing
-per-destination window, grant, storage and stop checks still apply unchanged.
-The host adds no ongoing per-destination policy service.
-
-The host budgets 75 seconds for an operation, a 5-second signer exchange and a
-3-second operation budget per peer. Output is bounded by the existing 4 MiB
-schedule limit, sign-request/reply by 131072 bytes. On host error or cancellation,
-the example first closes CLI stdin. It allows two seconds of graceful drain,
-then asks the live supervisor to retire its own group and waits for retirement.
-An interrupted operation reports inspection-required. No parent PID signal is
-sent, and an eight-peer sequence is not assumed to finish within this grace.
-Cancellation during OS creation waits to recover its handle; creation itself
-has no hard bound. A late supervisor receives no launch grant after cancellation. Inspect durable job evidence
-after interruption. A restart or regrant never resets a consumed/attempted job.
-No outcome permits retry or resuming an unstarted suffix. See the complete
-[G1-G4 contract](schedule.md) for private storage, loopback and uncertainty limits.
-
-[Process acceptance](../dev/test-schedule-host.py) uses real fresh host and CLI
-processes, independent policy files, a fixed public signed fixture and owned
-loopback WebSocket peers. No keys, real signer or public relay is used.
-
-```sh
-CLI_UNDER_TEST=/trusted/kili python3 -B dev/test-schedule-host.py
+```json
+{"version":1,"allow":false,"mode":"signed","id":"EXPECTED_EVENT_ID","pubkey":"EXPECTED_PUBLIC_KEY","draft":{"pubkey":"EXPECTED_PUBLIC_KEY","created_at":1700000000,"kind":1,"tags":[],"content":"caller-approved text"},"due":0,"expires":18446744073709551615,"relays":["ws://127.0.0.1:17777/"],"not_before":0,"not_after":0}
 ```
 
-Acceptance checks allowed ordered delivery, restart denial, malformed/default-deny
-policy, identity/draft/order mismatches, expiry and reload revocation before
-callback/response, crash after an observed request and no resend after uncertain
-signed delivery. Observed callback and relay contact counts distinguish denial
-from a silent process failure. No power-loss or public-network claim.
+| Requirement | Rule |
+|---|---|
+| Authority | Caller independently approves exact ID, key, five-field draft, job window and ordered destinations |
+| Permission | `allow:true` and current `[not_before,not_after)`; separate from job expiry |
+| File | Caller-owned, private, at most 65536 bytes; all ancestor directories trusted |
+| Placement | Separate from job and user-controlled inputs; never beneath job |
+| Updates | Atomic replacement; malformed, duplicate-field, missing, nonprivate or expired policy denies |
+| Identity | IDs/keys are 64 lowercase hex digits |
 
-The acceptance runner requires ordinary Python assertion semantics and refuses
-startup under `python3 -O`, before opening peers or workers. Worker cleanup waits for its owned direct process and does not signal a
-reaped PID or its former group. The trusted Kili host closes signer stdin and
-drains output with two seconds of grace, then retires the owned group and drains
-with a separate two-second retirement budget, without parent PID signals.
-Cleanup or creation uncertainty requires inspection, never retry. Peer errors remain
-visible during teardown. Positive checks require exact contact/delivery counts
-and destination order. Injected post-dispatch I/O, timeout and terminal failures
-must report inspection-required and cannot cause a restart to resend.
+Copying `schedule show` values is not independent approval. Hostile same-UID
+writers, ancestor replacement and malicious storage are outside this trust model.
 
-The host reloads authority synchronously at run-CLI supervisor launch authorization,
-after process creation completes and before releasing its `G` launch byte.
-This recheck applies to the run CLI, not external signer creation. The host checks
-before callback entry and response release. Revocation during external signer
-creation may still permit signing. A persistent policy change prevents response
-release and delivery, but the sign-later job is already consumed. Inspect it;
-neither restart nor regrant permits a fresh attempt.
-Revocation or expiry during delayed creation leaves a pre-signed job scheduled
-and prevents relay contact. This is a launch cutoff, not continuous revocation.
+## Sign-later callback
 
-Signer requests and host responses use compact UTF-8 JSON. The 131072-byte
-limit counts encoded bytes, without expanding Unicode into ASCII escapes.
-The adapter rejects an oversized request before starting any external process.
-The independently supplied policy file remains limited to 65536 bytes. Raw draft
-content and the final encoded EVENT have separate limits; escaping, tags and
-other signed fields count toward the encoded EVENT ceiling.
+Import the module and call `await execute(cli, job, policy_path, signer=callback)`.
+The async callback receives a checked sign-request and returns a signed event.
+Without it, sign-later denies. Caller owns signer lifecycle and identity; CLI
+verifies signatures. Fixed fixtures test IPC, not real signing.
+
+| Authority checkpoint | Effect |
+|---|---|
+| Start | Reload policy, compare job, require scheduled state |
+| Run-CLI launch | Recheck after supervisor creation, immediately before releasing launch authorization |
+| Callback entry | Recheck before asking signer |
+| Response release | Recheck after signing, before passing reply to CLI |
+
+The launch check applies to CLI, not external signer creation. Revocation during
+signer creation may still permit signing; persistent change prevents reply release
+and delivery. Sign-later is already consumed. Delayed CLI launch refusal leaves a
+pre-signed job scheduled. Neither mechanism continuously revokes bytes already sent.
+CLI per-destination checks still apply. See [execution and recovery](schedule.md).
+
+## Outcomes and cleanup
+
+| Host result | Action |
+|---|---|
+| `{"type":"host","error":"denied"}` | Preflight refusal |
+| `{"type":"host","error":"inspection-required"}` | Dispatch may have occurred; inspect durable job |
+| Missing output | Inspect; never infer safe retry |
+
+Job reuse rules live in [schedule](schedule.md); restart or regrant does not reset them.
+
+| Budget | Value |
+|---|---|
+| Operation / signer / peer | 75 s / 5 s / 3 s |
+| Output / sign exchange | 4 MiB / 131072 UTF-8 bytes per request or response |
+| Graceful drain / retirement drain | 2 s / separate 2 s |
+
+On error/cancellation, close CLI stdin, drain, then ask its live supervisor to
+retire its owned group. Never signal a parent-supplied PID or a reaped process.
+Cancellation during OS creation waits to recover the handle; creation has no hard
+bound. A late supervisor receives no grant after cancellation. Cleanup uncertainty
+requires inspection. See [schedule](schedule.md) for storage and recovery rules.
+
+For checks, see [host gate](testing.md#product-checks).
+
+## Pipe protocol
+
+For a custom host, invoke:
+
+```text
+kili schedule run --mode sign-later --job PATH --allow-id ID --allow-pubkey PUBKEY --correlation HEX64 --signer-stdio --signer-timeout-ms MS --timeout-ms MS URL [URL ...]
+```
+
+Host independently approves intent, key, window and ordered destinations. Supply
+fresh 64-character lowercase-hex correlation and two exclusive, initially empty,
+private per-child pipes. Files, sockets and terminals refuse before claim. Host
+owns pipe freshness, peer identity and unrelated inherited descriptor closure;
+CLI pipe checks cannot establish these. Nonblocking flags affect shared descriptors.
+
+CLI durably consumes the job before emitting any request byte:
+
+```json
+{"type":"sign-request","version":1,"correlation":"HEX64","mode":"sign-later","id":"ID","pubkey":"PUBKEY","draft":{"pubkey":"PUBKEY","created_at":1700000000,"kind":1,"tags":[],"content":"text"},"due":0,"expires":18446744073709551615,"relays":["ws://127.0.0.1:17777/"]}
+```
+
+Host checks full request, current permission and signer availability. Return one
+response, close stdin, then drain stdout through process exit:
+
+```json
+{"type":"sign-response","version":1,"correlation":"HEX64","status":"signed","event":{"id":"ID","pubkey":"PUBKEY","created_at":1700000000,"kind":1,"tags":[],"content":"text","sig":"SIG"}}
+{"type":"sign-response","version":1,"correlation":"HEX64","status":"denied"}
+{"type":"sign-response","version":1,"correlation":"HEX64","status":"unavailable"}
+```
+
+| Exchange rule | Requirement |
+|---|---|
+| Framing | Complete JSON + LF, optional JSON whitespace, then EOF |
+| Strictness | Reject unknown/duplicate/escaped-duplicate members; invalid complete frames stop immediately |
+| Size | Request/reply each 131072 encoded UTF-8 bytes, including LF/whitespace |
+| Deadline | One monotonic budget covers request write, reply read, EOF and verification; expiry wins ties |
+| Binding | Verify signature, expected ID/key and all five frozen draft values |
+| Release | No dispatch before EOF, verified reply and durable signed save; recheck policy/window/stop after sync |
+
+Partial request-output failure suppresses terminal stdout; inspect fresh show.
+Correlation is not authentication. A valid signature proves neither current key
+possession nor that external signing stopped. Host owns signer cancellation and
+reaping.
+
+| Signer reply / failure | Exit and error |
+|---|---|
+| Denied | 2, `permission-denied` |
+| Unavailable or empty EOF | 1, `signer-unavailable` |
+| Deadline | 1, `signer-timeout` |
+| Invalid response | 2, `invalid-signer-response` |

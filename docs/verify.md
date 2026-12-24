@@ -1,69 +1,52 @@
-# Offline verify
+# Verify signed events
 
 ```sh
-kili verify < signed-event.json
-kili verify --jsonl < signed-events.jsonl
-kili verify --help
+kili verify < event.json
+kili verify --jsonl < events.jsonl
 ```
 
-No relay, credential or signer access. Default mode reads one event object
-through EOF; pretty JSON allowed. `--jsonl` processes one event per LF-delimited
-record, flushes each result before processing next record. Reads may consume
-later lines within the 4096-byte chunk. Final nonempty record
-needs no LF. Duplicate records each get a result. Empty stream fails exit 1;
-JSONL empty stream emits no records. Blank lines are invalid records. Trailing LF
-adds no extra record. CR counts as input, including CRLF; JSON whitespace allowed.
+Offline ID/signature verification. No relay, credential or signer access.
 
-Each input object/record has 65536-byte limit, including whitespace. JSONL LF
-separator excluded. Verification has no outbound EVENT-size restriction.
-Retained input at most 65536 bytes plus 4096-byte read chunk; parsed values also
-bounded by record size. Oversize records drain without retention through LF or
-EOF, emit one error, then JSONL continues. Invalid UTF-8 also affects only its
-record. No overall stream-size limit or input time deadline. Ctrl-C exits 1.
+| Input | Rule |
+|---|---|
+| Default | One JSON event through EOF; pretty JSON allowed |
+| `--jsonl` | One event per LF-delimited record; final record needs no LF |
+| Event | Original seven signed fields exactly once; reject unknown/duplicate keys, envelopes and trailing JSON |
+| Size | 65536 bytes per object/record including whitespace, excluding separator LF |
+| Invalid/oversize record | Emit one error; JSONL drains through LF/EOF and continues |
+| Blank / empty input | Invalid; empty JSONL emits no rows |
+| CRLF | CR counts toward size; JSON whitespace allowed |
+| Time | No input deadline; Ctrl-C exits 1 |
 
-Original seven signed fields required exactly once. Unknown keys, escaped
-repeated keys, missing fields, non-object values, EVENT envelopes and trailing
-JSON values rejected. Same strict parser as publication. Applecider verifies
-encodings, ID and signature. No field normalization, tag sorting, deduplication,
-signing or cryptographic implementation. Verification never reports an ID from
-an invalid event.
+Duplicate records each receive a result. Verification changes no signed values.
+Output flushes per record; reads may consume 4096 bytes ahead.
+No publication EVENT-size restriction applies to offline verification.
 
-Each result has exactly five keys. Index starts at 1, advances for every record:
+## Results
 
 ```json
 {"type":"verify","index":1,"valid":true,"id":"...","error":null}
 {"type":"verify","index":2,"valid":false,"id":null,"error":"invalid-event"}
 ```
 
-Errors are static codes: `too-large`, `invalid-event`, `id-mismatch`,
-`invalid-signature`, `malformed-id`, `malformed-pubkey`, `malformed-signature`,
-`kind-out-of-range`, `empty-tag`, `verification-failed`. Last code covers future
-SDK verification categories. Output never includes input fragments, unverified
-IDs or SDK parser diagnostics. Invalid records recover independently but keep
-final exit 1. Successful records return verified ID only, not reconstructed event.
+Index starts at 1 and advances for every record. Invalid events expose neither
+input fragments nor an unverified ID. Valid output contains the verified ID,
+not a reconstructed event.
 
-Exit 0 requires at least one result, all valid, successful I/O. Exit 1 covers
-invalid/empty input, interrupted input, read/output errors. Exit 2 covers usage:
-unknown/repeated options, positional arguments, non-UTF-8 argv. Only `--jsonl`
-accepted; help exits 0. Each output write/flush has existing 500 ms deadline;
-stderr diagnostics best effort, 50 ms. Output failure stops processing, exits 1,
-may leave incomplete/missing records. Consumers must check process exit.
-
-## Public API map and compatibility scope
-
-| CLI command | Public Applecider API |
+| Error codes | Meaning |
 |---|---|
-| `req` | `RelayPool<ReadRelayFactory>`, `WebSocketClient::refresh`, verified ingestion, `EventStore::timeline` and source sightings |
-| `req --live` | `WebSocketClient::follow`, SDK timeline/report reads and lease retirement |
-| `publish` | `VerifiedEvent::try_from`, `ClientMessage::to_json`, pooled relay `publish_with_timeout` |
-| `verify` / `verify --jsonl` | SDK `Event` deserialization, shared strict seven-field policy, `VerifiedEvent::try_from` |
+| `too-large` | Record exceeds input cap |
+| `invalid-event` | Invalid JSON, UTF-8, shape or fields |
+| `id-mismatch`, `invalid-signature` | Verification failed |
+| `malformed-id`, `malformed-pubkey`, `malformed-signature`, `kind-out-of-range`, `empty-tag` | Invalid event encoding |
+| `verification-failed` | Other SDK verification failure |
 
-Nak-style workflows still require this CLI's documented arguments and schemas.
-No drop-in compatibility claim for any nak version. Offline verification accepts
-original event objects only and returns indexed five-key records. It has no relay
-or signer access. `req` requires bounded explicit author and kind filters; `publish` accepts
-pre-signed events only. Finite `req`, `fetch`, `count` and `profile` also accept an explicit
-`--public-read` WSS grant per destination. Live reads, publication and scheduling
-stay loopback-only. Verification remains offline.
-See [finite requests](finite-reads.md), [live requests](live-req.md), [publication](publish.md)
-and [Linux scheduling, including sign-later](schedule.md) before adapting scripts.
+| Exit | Meaning |
+|---|---|
+| 0 | At least one result, all valid, successful I/O |
+| 1 | Invalid/empty input, interruption, read or output error |
+| 2 | Invalid arguments, including non-UTF-8 argv |
+
+Only `--jsonl` and help are accepted. Output write/flush budget is 500 ms;
+diagnostics are best effort, 50 ms. Failed output stops processing and may leave
+incomplete records. Always check exit status.
