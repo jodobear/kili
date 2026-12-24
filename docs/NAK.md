@@ -1,9 +1,12 @@
 # nak map
 
-What nak does, what Kili does today and what Kili should do. Compared nak
+Compatibility snapshot and migration map. Compared nak
 [`36ae98e`](https://github.com/fiatjaf/nak/tree/36ae98eab3a7d1ff6889263ebfb2d551ed55ac29)
 (15 December 2026) with Kili `72f5e2d` on Linux, using local relays.
-See [product direction](PRODUCT.md) for the rules behind these choices.
+The “today” columns describe that comparison snapshot, not a continuously
+updated command reference. Use the [README](../README.md#what-works) and command
+guides for shipped behavior. See [product direction](PRODUCT.md) for the rules
+behind these choices.
 
 Update the pinned revision and this page together. Check nak's command list in
 `main.go` and rerun the recipes.
@@ -106,9 +109,14 @@ Each row started from a case we ran. Keep the list short.
 | Start `serve` from a script | Prints the address to stderr | Print the address on stdout once it accepts connections |
 | `--no-verify` | Skips signature checks | Refuse. Kili always verifies. |
 
-## What Applecider needs
+## SDK capability snapshot
 
-| Need | State at `a9af85d` |
+This table records the earlier `a9af85d` investigation. The application now pins
+`22872545f7f987000586c97e7a74effe40296c75` with `nip19`; the shared CI tooling has
+its own revision. Recheck a missing capability against the application pin before
+planning its implementation.
+
+| Need | Historical state at `a9af85d` |
 |---|---|
 | Read and send on any relay address | Available through `WebSocketRelayFactory` |
 | Optional and repeated filter fields | Available, except NIP-50 `search` |

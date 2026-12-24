@@ -48,7 +48,8 @@ When the two conflict, keep the shared default and add a flag for the other.
    reads.
 7. **No hidden input.** Results depend on the command, stdin, named environment
    variables and relay replies. Kili does not read or write a cache unless the
-   command names it. The clock only dates new events and relative dates.
+   command names it. The clock also checks incoming event timestamps and scheduled execution
+   windows. Offline drafts use caller-supplied timestamps.
 
 ## Where the current commands stand
 
@@ -70,7 +71,7 @@ meaning.
 Move the kept parts under nak's names where one exists. `schedule`, `thread`
 and scripted `serve` have no nak equivalent and stay.
 
-## What Kili adds to nak
+## Planned differences from nak
 
 - An exit code that separates complete, partial and failed work.
 - `--json` on every command, with a record per relay and one error format.
@@ -104,16 +105,8 @@ and scripted `serve` have no nak equivalent and stay.
 
 ## Order of work
 
-The [roadmap](../README.md#roadmap) lists the steps. They follow one idea: finish
-the loop of reading, signing, sending and testing before anything else.
+Follow the [roadmap](../README.md#roadmap) for acceptance and command replacements.
+Finish reads, signing, sending and local testing before later integrations.
+Keep scheduled authorization and uncertain-send behavior intact during migration.
 
-- `req` comes first because the other commands reuse its flags, errors and output.
-- `key`, `event` and `serve` come next. A developer can then work offline.
-- The first release follows, so nobody has to build Kili to use it.
-- `verify` comes with `req`, so the output of one pipes into the other.
-- `id` already works, so matching nak's names there can wait.
-- `count` waits for Applecider to send the request.
-- `schedule` gets no new features before the first release.
-
-[Architecture](ARCHITECTURE.md) says what belongs in Applecider and what belongs
-in Kili.
+[Architecture](ARCHITECTURE.md) assigns implementation ownership.
