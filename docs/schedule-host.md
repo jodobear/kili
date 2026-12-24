@@ -1,8 +1,8 @@
 # Host authorization
 
 Linux, Python 3.11+. The [example](../examples/schedule_host.py) runs one job with
-an independently supplied policy. It holds no key and never infers permission
-from job contents. Trusted local integration only.
+an independently supplied policy. It holds no key and never derives permission
+from job contents. Caller controls the host and filesystem.
 
 ```sh
 python3 examples/schedule_host.py --cli /trusted/kili \
@@ -46,7 +46,7 @@ The launch check applies to CLI, not external signer creation. Revocation during
 signer creation may still permit signing; persistent change prevents reply release
 and delivery. Sign-later is already consumed. Delayed CLI launch refusal leaves a
 pre-signed job scheduled. Neither mechanism continuously revokes bytes already sent.
-CLI per-destination checks still apply.
+CLI per-destination checks still apply. See [execution and recovery](schedule.md).
 
 ## Outcomes and cleanup
 
@@ -76,5 +76,5 @@ Run the integration check after building the trusted CLI:
 CLI_UNDER_TEST=/trusted/kili python3 -B dev/test-schedule-host.py
 ```
 
-The runner uses fixed public fixtures and owned loopback peers; no real signer or
-public-network claim. It refuses optimized Python because assertions are required.
+Uses fixed public fixtures and owned loopback peers. Run without `-O`; assertions
+are required.

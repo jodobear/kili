@@ -19,8 +19,7 @@ Offline ID/signature verification. No relay, credential or signer access.
 | Time | No input deadline; Ctrl-C exits 1 |
 
 Duplicate records each receive a result. Verification changes no signed values.
-Output flushes before processing the next record; input may read ahead 4096 bytes.
-Retained raw input is bounded to the record cap plus that chunk.
+Output flushes per record; reads may consume 4096 bytes ahead.
 No publication EVENT-size restriction applies to offline verification.
 
 ## Results
@@ -29,7 +28,6 @@ No publication EVENT-size restriction applies to offline verification.
 {"type":"verify","index":1,"valid":true,"id":"...","error":null}
 {"type":"verify","index":2,"valid":false,"id":null,"error":"invalid-event"}
 ```
-
 
 Index starts at 1 and advances for every record. Invalid events expose neither
 input fragments nor an unverified ID. Valid output contains the verified ID,

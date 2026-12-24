@@ -28,59 +28,54 @@ complete export. Preserve local edits before rollback. CI uses committed copies.
 
 ## Product checks
 
-Run the full native suite before delivery. For a focused change:
+For a focused Rust check, use `cargo test --locked --offline --test TARGET`:
 
-| Area | Command |
+| Area | Target |
 |---|---|
-| Finite reads and help examples | `cargo test --locked --offline --test process` |
-| Offline identifiers, drafts and threads | `cargo test --locked --offline --test offline_process` |
-| Live reads | `cargo test --locked --offline --test live_process` |
-| Saved live reads | `cargo test --locked --offline --test checkpoint_process` |
-| Verification | `cargo test --locked --offline --test verify_process` |
-| Publication | `cargo test --locked --offline --test publish_process` |
-| Schedule create, show and cancel | `cargo test --locked --offline --test schedule_process --test schedule_storage` |
-| Scheduled execution | `cargo test --locked --offline --test schedule_run_process --test schedule_run_controls` |
-| Deferred signing | `cargo test --locked --offline --test deferred_process` |
-| Internal schedule controls | `cargo test --locked --offline --bin kili schedule::` |
-| Internal signer controls | `cargo test --locked --offline --bin kili deferred::` |
-| Independent host policy | `CLI_UNDER_TEST="$PWD/target/debug/kili" python3 -B dev/test-schedule-host.py` |
-| Frozen acceptance | `dev/check-g4-suite` |
+| Finite reads and help | `process` |
+| Identifiers, drafts and threads | `offline_process` |
+| Live reads / checkpoints | `live_process` / `checkpoint_process` |
+| Verification / publication | `verify_process` / `publish_process` |
+| Schedule storage | `schedule_process`, `schedule_storage` |
+| Scheduled execution | `schedule_run_process`, `schedule_run_controls` |
+| Deferred signing | `deferred_process` |
 
-Use Cargo-selected binaries. Build before host checks; that runner requires
-ordinary Python assertions. Tests use owned loopback peers and disposable state.
-Check platform cfgs; absent cases are not evidence of coverage.
+Additional gates:
+
+```sh
+cargo test --locked --offline --bin kili schedule::
+cargo test --locked --offline --bin kili deferred::
+CLI_UNDER_TEST="$PWD/target/debug/kili" python3 -B dev/test-schedule-host.py
+dev/check-g4-suite
+```
+
+Build before the host check; do not run it with `-O`. Native process tests use
+Cargo-selected binaries. Check platform cfgs before claiming coverage.
 
 ## Test maintenance
 
-- Independent expectations; never refresh frozen assertions to match code.
-- Preserve exact grants, events, deadlines and persisted outcomes across restart.
-  No retry for consumed jobs or uncertain sends; cache never grants demand.
-- Separate ACK loss, refusal, storage and cleanup failure. Keep partial results.
-- Use receipts/barriers, not sleeps. Reap children, join workers, drain streams,
-  then require listener refusal. Timeout/resource error leaves closure unknown.
-  Cleanup cannot turn timeout into success. Never signal a reaped PID.
-- Hold startup/retirement descriptor leases. For fixed-time signer pipes, take
-  exclusive lease before pipe creation; close writer before release. No child
-  launch or nested lease wait while held.
-- Test real parser/pipe deadlines, including expiry ties. Kernel EOF does not
-  establish Tokio readiness; restore real time before bounded drains.
-- Fresh processes for crash recovery; disposable targets for mutations. Require
-  named, nonzero passes. Fault injection proves only the injected condition,
-  not power-loss safety or natural transport failure. Review failures separately.
+- Independent expectations; no changes to frozen assertions merely to pass.
+- Preserve exact grants, events, deadlines and recovered state. No retry of
+  consumed jobs or uncertain sends. Cached events never authorize contacts.
+- Use receipts/barriers, not sleeps. Keep timeout failures even after cleanup.
+  Reap owned children, join workers and drain output before listener-refusal checks.
+  Never signal reaped PIDs; timeout/resource errors do not prove closure.
+- Follow [descriptor-lease rules](../src/process_test.rs) for child startup,
+  listener retirement and fixed-time pipes. Close pipe writers before lease release.
+- Require named, nonzero passes. Use fresh processes for crash recovery and
+  disposable targets for mutations. Injection proves only the injected condition.
+  Preserve failed attempts separately; require independent review.
 
 ## Frozen G4
 
-| Command | Required result |
-|---|---|
-| `dev/check-g4-suite` | Fresh default CLI; verified image; exactly 47 listed/passing cases, none ignored/filtered |
-| `dev/check-g4` | Serial full native suite, then same G4 gate |
+`dev/check-g4-suite` requires a fresh default CLI and exactly 47 listed/passing
+cases, none skipped or filtered. It supplies private job state and checks binary
+identity. `dev/check-g4` runs serial native checks first, then the same gate.
+No prebuilt substitute, relaxed oracle or production fault flags.
 
-Create `$HOME/.cache/tmp`; use fresh private state. Runner supplies
-`CLI_UNDER_TEST` and `SCHEDULE_TEST_ROOT`. No prebuilt substitute, relaxed oracle
-or production fault flags. Pipe drains: 2 s; guarded child checks: 3 s. Filesystem
-calls remain unbounded. Abnormal group cleanup needs external supervision.
-Preserve failed attempts. Loopback tests establish no public-network,
-cross-platform, power-loss or performance guarantee.
+Create `$HOME/.cache/tmp` before running. Use external supervision for abnormal
+process-group cleanup; filesystem calls have no hard time bound. Loopback checks
+make no public-network, cross-platform, power-loss or performance guarantee.
 
 ## SDK replay
 
@@ -118,8 +113,7 @@ ignored-only suites refuse; ignored helpers may accompany passing tests.
 
 ## CLI and scripted relay
 
-Use `--embedded` to run both roles in separate processes from the same
-verified binary. The HTTP rejection control still uses its own helper.
+After building, run CLI and scripted relay as separate processes from one binary:
 
 ```sh
 CLI_BIN="$PWD/target/debug/kili"
@@ -134,9 +128,8 @@ dev/check-publish --cli "$CLI_BIN" --cli-sha256 "$CLI_SHA" --embedded \
 To check another relay binary, replace `--embedded` with
 `--relay PATH --relay-sha256 SHA`. Both modes use the same checks.
 
-Use trusted prebuilt binaries and SHA256 digests. The runner checks identities
-before launch. Use the committed `relay/scenarios/read.json`, not an edited copy.
-Python 3 standard library only; no builds or public contacts.
+Use trusted binaries and the committed scenario. Runners check hashes before
+launch, use Python standard library only, and make no public contacts.
 
 ```sh
 export TMPDIR="$HOME/.cache/tmp" TMP="$HOME/.cache/tmp" TEMP="$HOME/.cache/tmp"

@@ -2,7 +2,8 @@
 
 Linux foreground jobs. Store signed events or unsigned intents, then inspect,
 cancel or execute explicitly. No daemon, automatic retry or resumed destination
-suffix. CLI never holds keys, signs or launches a signer.
+suffix. CLI never holds keys, signs or launches a signer. Once consumed or
+reserved, a job cannot be retried, cancelled or resumed, regardless of outcome.
 
 ```sh
 mkdir -m 700 jobs
@@ -42,11 +43,10 @@ content. Errors contain `type`, `action`, static `error`; never input or paths.
   dot-only and `..` paths. Redundant separators/dots do not bypass checks.
 - Nonblocking directory lock spans execution. Contenders return `storage-failed`;
   inspect after owner exits. Do not edit state, unlink locks or reuse a job path.
-- Missing, malformed, nonregular or unknown-version state fails closed. Commits
-  use exclusive private temp files, file sync, rename and directory sync.
+- Missing, malformed, nonregular or unknown-version state fails closed.
 - Interrupted create may leave reserved directory without valid state. Preserve
   it for inspection; choose a fresh path only after explicit operator decision.
-  No automatic repair. An abandoned temp file never overrides committed state.
+  An abandoned temp file never overrides committed state.
 - Failure after rename can leave committed changes. Inspect with show before
   deciding what happened. Output failure does not undo persistence.
 - No guarantee against hostile same-UID writers, ancestor replacement, malicious
@@ -74,7 +74,7 @@ duplicate destinations refuse; wrong identity/order refuses before contact.
 
 Peers execute sequentially. Ordinary rejected/unknown/unsent results continue the
 already-authorized pass, but never permit another attempt. Any durable reservation
-makes fresh run/cancel refuse, including an unsent peer or unstarted suffix.
+makes the job non-reusable, including an unsent peer or unstarted suffix.
 Revocation cannot unsend bytes; the bounded active operation drains, then suffix
 stops. Persistence/cleanup failure takes precedence over interruption.
 
@@ -93,7 +93,7 @@ run/show use ordered `attempts`, one entry per stored destination:
 
 Other messages are null. Operational abort emits only a static error; show holds
 partial evidence. SIGINT stops renewed dispatch. Crash after ACK but before save
-leaves unknown. Restart or a fresh grant cannot retry or resume.
+leaves unknown. Inspect with `show`; do not infer delivery from the process exit.
 
 ## Deferred signature through private host pipes
 
@@ -146,7 +146,7 @@ Show adds `mode`, `draft`, `event`, `signer`, `signer_error`, `attempts`. Event 
 null until signed save. Signer is `unrequested`, `unknown`, `failed` or `signed`;
 failed signer carries a static error. State is `consumed` before reservation,
 `attempted` thereafter. Sign-later run uses `attempts` even for one destination.
-No consumed job can prompt again, cancel, retry or dispatch a saved signature.
+A consumed job cannot prompt again or dispatch its saved signature.
 
 ## Limits and exits
 

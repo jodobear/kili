@@ -1,7 +1,7 @@
 # Finite reads
 
-Current behavior. Planned nak compatibility lives in [command design](UX.md).
-For streaming and checkpoints, see [live req](live-req.md).
+Read verified events from explicitly named relays. For streaming and checkpoints,
+see [live req](live-req.md).
 
 ```sh
 kili req --author "$AUTHOR" --kind 1 --limit 10 --timeout-ms 3000 "$URL"
@@ -19,7 +19,6 @@ kili fetch --author "$AUTHOR" --kind 1 --limit 10 --timeout-ms 3000 "$URL"
 | Relays | 1..=8 distinct explicit URLs |
 | Loopback URL | `ws://127.0.0.1:PORT/` or `ws://[::1]:PORT/`, port 1..=65535 |
 
-
 - Finite `req` requires `--author`, `--kind`, `--limit` and `--timeout-ms`
   exactly once. Reject unknown flags, repeated singleton options, duplicate
   destinations and non-UTF-8 arguments before contact. Multiple `--public-read`
@@ -28,8 +27,8 @@ kili fetch --author "$AUTHOR" --kind 1 --limit 10 --timeout-ms 3000 "$URL"
 - Loopback URLs require an explicit port. Reject credentials, redirects, paths,
   queries and fragments. Port 80 becomes implicit in canonical output.
 - Each peer receives one concurrent request. Deadline includes connection setup.
-  No retries. Verify/filter locally, deduplicate IDs, select at most N retained
-  events across peers. Sort newest first, then ascending ID.
+  No retries. Verify/filter locally; select at most N distinct retained events
+  across peers, newest first then ascending ID.
 
 ## Public reads
 
@@ -68,22 +67,20 @@ Relay record:
 | `end` | `eose`, `timeout`, `closed` or `failure` |
 | `error` | Null on EOSE; escaped relay reason or diagnostic otherwise |
 | `clean` | EOSE with zero invalid, unmatched, undecodable, dropped and future-dated counts |
-| `coverage` | Always `unknown`; EOSE never establishes historical or network coverage |
+| `coverage` | Always `unknown`; EOSE does not prove complete history |
 | `retention_uncertain` | Total accepted frame count exceeds 8192; possible eviction |
 | `accepted` | Verified matching frames store accepted, including duplicate IDs |
 | `invalid` | Matching decoded events failing ID/signature/encoding verification |
-| `unmatched` | Decoded events outside author/kind filter; SDK skips verification |
+| `unmatched` | Decoded events outside the requested filter; not verified |
 | `undecodable` | Matching subscription EVENT objects SDK could not decode |
 | `dropped` | Verified matching events refused by full store |
 | `future_dated` | SDK profile rejection count; kind-1 path leaves zero |
 | `id_mismatch` | Subset of invalid with wrong computed ID |
 | `id_mismatch_control` | Subset of ID mismatches with nonstandard control escapes |
 
-
 - Admission failure emits `failure`, `clean:false` and a diagnostic; counts may be
   absent. Match `end` and counts, not diagnostic wording.
-- EOSE does not establish history coverage. Invalid events can accompany EOSE.
-  Unrelated protocol frames may be ignored; `clean` does not certify all traffic.
+- `clean` describes this request, not all wire traffic; unrelated frames may be ignored.
 - Output escapes terminal controls while preserving decoded signed values. Each
   JSONL row flushes separately. Failed stdout may leave a truncated stream;
   failed diagnostic writes do not discard valid partial output.
@@ -95,7 +92,7 @@ Relay record:
 | Concurrent reads / stored events | 8 / 8192 |
 | WebSocket frame or message | 65536 bytes; excess fails transport |
 | Connection and operation queues | 256 entries each; loss fails affected read |
-| Retention | Accepted frames over 8192 conservatively flag possible eviction, even duplicates |
+| Retention | Possible eviction forces exit 1, even when relay rows are clean |
 | Cleanup | Retire leases, join drivers; close handshake up to 250 ms per peer |
 | Exit 0 | All sources clean, no retention uncertainty; empty allowed |
 | Exit 1 | Partial/failure, retention uncertainty, interruption or output error |
@@ -104,7 +101,7 @@ Relay record:
 No global-newest guarantee after eviction. Each process starts with an empty
 store. Timeout is not a strict process-runtime bound. Ctrl-C joins owners and
 exits 1 without result rows; stdin EOF has no effect. SIGKILL cannot guarantee
-cleanup. Reads never sign, publish or grant scheduled execution.
+cleanup.
 
 ## Filter, fetch, count and profile
 
