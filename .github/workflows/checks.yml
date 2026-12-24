@@ -2,12 +2,35 @@ name: Checks
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      guidance:
+        type: boolean
+        default: false
 permissions:
   contents: read
 env:
   CARGO_BUILD_JOBS: 4
 jobs:
+  guidance:
+    name: Guidance
+    if: github.event_name == 'pull_request' && inputs.guidance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check guidance with the base revision
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git checkout --detach "$BEFORE"
+          dev/passed-pr guidance
+
   native:
+    if: github.event_name != 'pull_request' || !inputs.guidance
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -25,7 +48,10 @@ jobs:
           TMPDIR="$HOME/.cache/tmp" TMP="$HOME/.cache/tmp" TEMP="$HOME/.cache/tmp" \
             python3 -B dev/test-check-publish.py
       - name: Check when CI may reuse a PR result
-        run: python3 -B dev/test-passed-pr.py
+        run: |
+          python3 -IB dev/shared/pin.py
+          python3 -B dev/test-passed-pr.py
+          python3 -OB dev/test-passed-pr.py
       - name: Install pinned Rust
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -44,6 +70,7 @@ jobs:
 
   # This suite builds its own CLI from an empty target, so run it alongside.
   g4:
+    if: github.event_name != 'pull_request' || !inputs.guidance
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -58,6 +85,7 @@ jobs:
 
   # Fake Cargo/Git fixtures need only the checked-out source and Python.
   gate-controls:
+    if: github.event_name != 'pull_request' || !inputs.guidance
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
