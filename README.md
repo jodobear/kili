@@ -94,7 +94,7 @@ verification and per-source evidence.
 ## Direction
 
 Kili should be the cheap, direct and predictable way to work with Nostr from a
-command line. It keeps nak's commands and changes them only for a reason. The
+command line. It will keep nak's commands and change them only for a reason. The
 commands above came first and will change to match. See
 [product direction](docs/PRODUCT.md), the [nak map](docs/NAK.md) and
 [command design](docs/UX.md).

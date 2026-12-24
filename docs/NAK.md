@@ -26,7 +26,7 @@ nak has 36 top-level commands.
 | `verify` | Check IDs and signatures. Silent when valid. | **Close.** Prints a record per event and needs `--jsonl` for more than one. | Match nak. Records move to `--json`. |
 | `publish` | Post a note from text to the right relays | **Different.** Sends a signed event to local relays. | Take nak's meaning. |
 | `profile` | Show a readable profile | **Different.** Prints the signed event. | Match nak, including `--name` and `--metadata`. |
-| `relays`, `outbox` | List a user's relays | **Missing.** | Add. |
+| `relays`, `outbox list` | List a user's relays | **Missing.** | Add, without nak's saved hints database. |
 | `relay` | Show a relay's information document | **Missing.** | Add. |
 | `serve` | Run an in-memory relay on port 10547 | **Different.** Only replays a script. | Add nak's relay as the default. Keep `--scenario`. |
 
@@ -51,7 +51,7 @@ the first group is stable.
 
 | nak | Kili today | Work |
 |---|---|---|
-| `-a`, `-k`, `-i`, `-t`, `-e`, `-p`, `-d`, `-h`, repeated | `--author`, `--kind`, one `--tag NAME VALUE` | Match nak, including `-t name=value` |
+| `-a`, `-k`, `-i`, `-t`, `-e`, `-p`, `-d`, `-h`, repeated | `--author`, `--kind`, and one `--tag NAME VALUE` except on `req` | Match nak, including `-t name=value` |
 | `-l` applies to each relay | `--limit` is required and applies to the total | Match nak, then merge duplicates |
 | `-s`, `-u` | Dates only on some commands, seconds only. | Match nak, including dates such as `2 hours ago` |
 | Public keys as hex, npub, nprofile or NIP-05 | Lowercase hex only | Match nak |
@@ -98,7 +98,8 @@ Each row started from a case we ran. Keep the list short.
 | Sign with no key given | Uses a key derived from the machine | Refuse, and show how to supply or generate a key |
 | `count -k 1 A` in a script | Prints the count to stderr. Stdout is empty. | Print the count on stdout |
 | Mistyped flag | Prints the full help on stdout, 4.9 kB for `req` | Print one line and a suggestion on stderr. Exit 2. |
-| `-k note` | Resolves to kind 11111 | Accept exact names only. List close matches. |
+| `-k note` | Picks a close match that can change between runs. We got 11111. | Accept exact names only. List close matches. |
+| Start `serve` from a script | Prints the address to stderr | Print the address on stdout once it accepts connections |
 | `--no-verify` | Skips signature checks | Refuse. Kili always verifies. |
 
 ## What Applecider needs
@@ -109,7 +110,7 @@ Each row started from a case we ran. Keep the list short.
 | Optional and repeated filter fields | Available, except NIP-50 `search` |
 | Send without automatic retry, with per-relay results | Available |
 | Choose relays from a NIP-65 list | Available from stored events. Fetching the list is up to the caller. |
-| Ask for a count | Decodes the reply. Cannot send the request. |
+| Ask for a count | Checks the count payload. Cannot send the request or receive the reply. |
 | Log in to a relay (NIP-42) | Missing |
 | Sync with negentropy (NIP-77) | Missing |
 

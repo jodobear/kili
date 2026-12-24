@@ -40,7 +40,8 @@ When the two conflict, keep the shared default and add a flag for the other.
    another fails. Say which relay failed and how. Call a send without a reply
    unknown, never failed or delivered.
 4. **Naming a relay is permission to use it.** `kili req ... nos.lol` needs no
-   second flag. Kili says when it adds relays the user did not name.
+   second flag. Kili says when it adds relays the user did not name. Scheduled
+   jobs still need their own authorization.
 5. **Never sign by surprise.** Kili signs only with a key or signer the user
    chose. It never prints a secret key unless the command exists to do that.
 6. **Pipes work.** Any command that prints events prints what the next command
@@ -59,7 +60,7 @@ is no published release, so no aliases or migration period are needed.
 |---|---|
 | Event verification and per-relay results | Required author, kind, limit and timeout on every read |
 | Accepted, rejected, unsent and unknown sends | `fetch`, `filter`, `count` and `publish` meaning something else than in nak |
-| Scheduled jobs that never resend an uncertain event | `--public-read` before every public relay |
+| Scheduled jobs that need fresh authorization for each run and never resend an uncertain event | `--public-read` before every public relay |
 | Offline thread checks and saved reads | Loopback-only sending and no signing |
 | Scripted relay for replaying failures | No plain relay to test against |
 

@@ -32,7 +32,9 @@ kili event -c 'good morning' -t t=gm nos.lol
 kili fetch nevent1...
 ```
 
-With no relay, `req` prints the filter and `event` prints the signed event.
+With no relay, `req` prints the request and `event` prints the signed event.
+`req --bare` prints the filter alone. `-l` applies to each relay, so `-l 5` with
+two relays can print 10 events.
 
 ## Input
 
@@ -123,13 +125,14 @@ help is good.
 | Code | Meaning | What a script can do |
 |---|---|---|
 | 0 | Every relay and input line succeeded. An empty result counts. | Continue |
-| 1 | The work failed | Read stderr |
+| 1 | The work failed. For a send, no relay accepted it and no result is unknown. | Read stderr |
 | 2 | Bad command or input. Nothing was contacted or sent. | Fix the command |
 | 3 | No relay could be reached, as in nak | Try other relays |
-| 5 | Partial. Stdout is valid, but a relay or input line failed. | Use the output, then check `--json` |
+| 5 | Incomplete. A relay or input line failed, or a send has an unknown result. Stdout is valid. | Use the output. Stderr names what failed. Never rerun a send to find out. |
 
 nak also uses 4 for a bad relay address and 123 for a bad input line. Kili uses
-2 and 5.
+2 and 5. A partial read exits 0 in nak, so a script that uses `set -e` may stop
+where it did not before.
 
 ## Errors
 
@@ -168,7 +171,7 @@ stops. Report each relay in one of four words.
 | accepted | The relay said yes |
 | rejected | The relay said no. Show its reason. |
 | unsent | The event never left. Sending again is safe. |
-| unknown | The event may have arrived. Look it up by ID before sending again. |
+| unknown | The event may have arrived. Look it up by ID. Kili never suggests resending. |
 
 Kili never resends on its own. With `--outbox`, or in `publish`, list the added
 relays and why each was chosen before sending.
@@ -207,8 +210,3 @@ or a bunker URL, and a password prompt. Differences from nak:
 Leave these out until someone hits a problem they would solve: a config file,
 an interactive mode, plugins, output formats besides plain and `--json`, a
 machine-readable command list and an MCP server.
-
-## Open question
-
-Should a partial read exit 5 by default, or only with a flag? The default is
-safer for agents. It can stop a script that uses `set -e` and worked with nak.
