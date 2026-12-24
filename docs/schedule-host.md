@@ -11,10 +11,11 @@ python3 examples/schedule_host.py --cli /trusted/kili \
 
 ## Policy
 
+Default-deny template; fill independently approved values before enabling:
+
 ```json
 {"version":1,"allow":false,"mode":"signed","id":"EXPECTED_EVENT_ID","pubkey":"EXPECTED_PUBLIC_KEY","draft":{"pubkey":"EXPECTED_PUBLIC_KEY","created_at":1700000000,"kind":1,"tags":[],"content":"caller-approved text"},"due":0,"expires":18446744073709551615,"relays":["ws://127.0.0.1:17777/"],"not_before":0,"not_after":0}
 ```
-
 
 | Requirement | Rule |
 |---|---|
@@ -32,8 +33,8 @@ writers, ancestor replacement and malicious storage are outside this trust model
 
 Import the module and call `await execute(cli, job, policy_path, signer=callback)`.
 The async callback receives a checked sign-request and returns a signed event.
-Without it, sign-later denies. Caller owns signer integration, cancellation,
-deadlines, identity and cleanup; CLI verifies signatures. Fixture callbacks do not prove real signing.
+Without it, sign-later denies. Caller owns signer lifecycle and identity; CLI
+verifies signatures. Fixed fixtures test IPC, not real signing.
 
 | Authority checkpoint | Effect |
 |---|---|
@@ -56,7 +57,7 @@ CLI per-destination checks still apply. See [execution and recovery](schedule.md
 | `{"type":"host","error":"inspection-required"}` | Dispatch may have occurred; inspect durable job |
 | Missing output | Inspect; never infer safe retry |
 
-Restart or regrant never resets a consumed/attempted job or resumes a suffix.
+Job reuse rules live in [schedule](schedule.md); restart or regrant does not reset them.
 
 | Budget | Value |
 |---|---|
@@ -65,16 +66,59 @@ Restart or regrant never resets a consumed/attempted job or resumes a suffix.
 | Graceful drain / retirement drain | 2 s / separate 2 s |
 
 On error/cancellation, close CLI stdin, drain, then ask its live supervisor to
-retire its owned group. No parent PID signals or signals to reaped processes.
+retire its owned group. Never signal a parent-supplied PID or a reaped process.
 Cancellation during OS creation waits to recover the handle; creation has no hard
 bound. A late supervisor receives no grant after cancellation. Cleanup uncertainty
 requires inspection. See [schedule](schedule.md) for storage and recovery rules.
 
-Run the integration check after building the trusted CLI:
+For checks, see [host gate](testing.md#product-checks).
 
-```sh
-CLI_UNDER_TEST=/trusted/kili python3 -B dev/test-schedule-host.py
+## Pipe protocol
+
+For a custom host, invoke:
+
+```text
+kili schedule run --mode sign-later --job PATH --allow-id ID --allow-pubkey PUBKEY --correlation HEX64 --signer-stdio --signer-timeout-ms MS --timeout-ms MS URL [URL ...]
 ```
 
-Uses fixed public fixtures and owned loopback peers. Run without `-O`; assertions
-are required.
+Host independently approves intent, key, window and ordered destinations. Supply
+fresh 64-character lowercase-hex correlation and two exclusive, initially empty,
+private per-child pipes. Files, sockets and terminals refuse before claim. Host
+owns pipe freshness, peer identity and unrelated inherited descriptor closure;
+CLI pipe checks cannot establish these. Nonblocking flags affect shared descriptors.
+
+CLI durably consumes the job before emitting any request byte:
+
+```json
+{"type":"sign-request","version":1,"correlation":"HEX64","mode":"sign-later","id":"ID","pubkey":"PUBKEY","draft":{"pubkey":"PUBKEY","created_at":1700000000,"kind":1,"tags":[],"content":"text"},"due":0,"expires":18446744073709551615,"relays":["ws://127.0.0.1:17777/"]}
+```
+
+Host checks full request, current permission and signer availability. Return one
+response, close stdin, then drain stdout through process exit:
+
+```json
+{"type":"sign-response","version":1,"correlation":"HEX64","status":"signed","event":{"id":"ID","pubkey":"PUBKEY","created_at":1700000000,"kind":1,"tags":[],"content":"text","sig":"SIG"}}
+{"type":"sign-response","version":1,"correlation":"HEX64","status":"denied"}
+{"type":"sign-response","version":1,"correlation":"HEX64","status":"unavailable"}
+```
+
+| Exchange rule | Requirement |
+|---|---|
+| Framing | Complete JSON + LF, optional JSON whitespace, then EOF |
+| Strictness | Reject unknown/duplicate/escaped-duplicate members; invalid complete frames stop immediately |
+| Size | Request/reply each 131072 encoded UTF-8 bytes, including LF/whitespace |
+| Deadline | One monotonic budget covers request write, reply read, EOF and verification; expiry wins ties |
+| Binding | Verify signature, expected ID/key and all five frozen draft values |
+| Release | No dispatch before EOF, verified reply and durable signed save; recheck policy/window/stop after sync |
+
+Partial request-output failure suppresses terminal stdout; inspect fresh show.
+Correlation is not authentication. A valid signature proves neither current key
+possession nor that external signing stopped. Host owns signer cancellation and
+reaping.
+
+| Signer reply / failure | Exit and error |
+|---|---|
+| Denied | 2, `permission-denied` |
+| Unavailable or empty EOF | 1, `signer-unavailable` |
+| Deadline | 1, `signer-timeout` |
+| Invalid response | 2, `invalid-signer-response` |

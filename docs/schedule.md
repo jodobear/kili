@@ -38,19 +38,15 @@ content. Errors contain `type`, `action`, static `error`; never input or paths.
 
 ## Storage and recovery
 
-- Parent, job directory and state must deny group/other access. Caller controls
-  ancestors and filesystem. Reject final-job/direct-parent symlinks, root,
-  dot-only and `..` paths. Redundant separators/dots do not bypass checks.
-- Nonblocking directory lock spans execution. Contenders return `storage-failed`;
-  inspect after owner exits. Do not edit state, unlink locks or reuse a job path.
-- Missing, malformed, nonregular or unknown-version state fails closed.
-- Interrupted create may leave reserved directory without valid state. Preserve
-  it for inspection; choose a fresh path only after explicit operator decision.
-  An abandoned temp file never overrides committed state.
-- Failure after rename can leave committed changes. Inspect with show before
-  deciding what happened. Output failure does not undo persistence.
-- No guarantee against hostile same-UID writers, ancestor replacement, malicious
-  storage or power loss. Filesystem calls have no real-time bound.
+| Condition | Action / boundary |
+|---|---|
+| Job location | Existing trusted private parent; parent, job and state deny group/other access |
+| Unsafe path | Reject final-job/direct-parent symlinks, root, dot-only and `..`; redundant separators/dots cannot bypass checks |
+| Busy job | `storage-failed`; inspect after owner exits. Never unlink locks, edit state or reuse paths |
+| Invalid/missing state | Fail closed; preserve for inspection, no automatic repair |
+| Interrupted create | May leave a reserved directory. Use a fresh path only after explicit operator decision |
+| Failed write/output | Committed changes may remain; inspect `show`. Abandoned temp never replaces committed state |
+| Trust | No defense against hostile same-UID writers, ancestor replacement, malicious storage or power loss; filesystem calls unbounded |
 
 ## One explicit foreground attempt
 
@@ -59,8 +55,7 @@ kili schedule run --job jobs/note --allow-id VERIFIED_ID --timeout-ms 3000 ws://
 ```
 
 Supply exact verified ID and every stored destination in canonical stored order.
-Permission comes from the caller, never the saved job. Missing/subset/excess or
-duplicate destinations refuse; wrong identity/order refuses before contact.
+Missing, incomplete, excess or duplicate destinations refuse; wrong identity/order refuses before contact.
 
 | Stage | Durable behavior |
 |---|---|
@@ -74,7 +69,7 @@ duplicate destinations refuse; wrong identity/order refuses before contact.
 
 Peers execute sequentially. Ordinary rejected/unknown/unsent results continue the
 already-authorized pass, but never permit another attempt. Any durable reservation
-makes the job non-reusable, including an unsent peer or unstarted suffix.
+consumes the job, including an unsent peer or unstarted suffix.
 Revocation cannot unsend bytes; the bounded active operation drains, then suffix
 stops. Persistence/cleanup failure takes precedence over interruption.
 
@@ -98,8 +93,7 @@ leaves unknown. Inspect with `show`; do not infer delivery from the process exit
 ## Deferred signature through private host pipes
 
 ```text
-schedule create --mode sign-later --job PATH --due UNIX_SECONDS --expires UNIX_SECONDS URL [URL ...]
-schedule run --mode sign-later --job PATH --allow-id ID --allow-pubkey PUBKEY --correlation HEX64 --signer-stdio --signer-timeout-ms MS --timeout-ms MS URL [URL ...]
+kili schedule create --mode sign-later --job PATH --due UNIX_SECONDS --expires UNIX_SECONDS URL [URL ...]
 ```
 
 Create accepts exactly `pubkey`, `created_at`, `kind`, `tags`, `content`, computes
@@ -107,40 +101,9 @@ expected ID and retains original values. Reject signed input, invalid encodings,
 empty tags, duplicate/unknown fields and trailing JSON. Prospective EVENT must fit
 65536 bytes. Creation stores no signing permission or signer endpoint.
 
-Host independently approves intent, key, window and ordered destinations. Supply
-fresh 64-character lowercase-hex correlation and two exclusive, initially empty,
-private per-child pipes. Files, sockets and terminals refuse before claim. Host
-owns pipe freshness, peer identity and unrelated inherited descriptor closure;
-CLI pipe checks cannot establish these. Nonblocking flags affect shared descriptors.
-
-CLI durably consumes the job before emitting any request byte:
-
-```json
-{"type":"sign-request","version":1,"correlation":"HEX64","mode":"sign-later","id":"ID","pubkey":"PUBKEY","draft":{"pubkey":"PUBKEY","created_at":1700000000,"kind":1,"tags":[],"content":"text"},"due":0,"expires":18446744073709551615,"relays":["ws://127.0.0.1:17777/"]}
-```
-
-Host checks full request, current permission and signer availability. Return one
-response, close stdin, then drain stdout through process exit:
-
-```json
-{"type":"sign-response","version":1,"correlation":"HEX64","status":"signed","event":{"id":"ID","pubkey":"PUBKEY","created_at":1700000000,"kind":1,"tags":[],"content":"text","sig":"SIG"}}
-{"type":"sign-response","version":1,"correlation":"HEX64","status":"denied"}
-{"type":"sign-response","version":1,"correlation":"HEX64","status":"unavailable"}
-```
-
-| Exchange rule | Requirement |
-|---|---|
-| Framing | Complete JSON + LF, optional JSON whitespace, then EOF |
-| Strictness | Reject unknown/duplicate/escaped-duplicate members; invalid complete frames stop immediately |
-| Size | Request/reply each 131072 encoded UTF-8 bytes, including LF/whitespace |
-| Deadline | One monotonic budget covers request write, reply read, EOF and verification; expiry wins ties |
-| Binding | Verify signature, expected ID/key and all five frozen draft values |
-| Release | No dispatch before EOF, verified reply and durable signed save; recheck policy/window/stop after sync |
-
-Partial request-output failure suppresses terminal stdout; inspect fresh show.
-Correlation is not authentication. A valid signature proves neither current key
-possession nor that external signing stopped. Host owns signer cancellation and
-reaping. See [host integration](schedule-host.md) for independent authority.
+Run sign-later through the [host integration](schedule-host.md). It supplies
+independent authorization, the fresh correlation and private pipes; creating or
+inspecting a job never supplies permission.
 
 Show adds `mode`, `draft`, `event`, `signer`, `signer_error`, `attempts`. Event stays
 null until signed save. Signer is `unrequested`, `unknown`, `failed` or `signed`;
@@ -165,8 +128,6 @@ A consumed job cannot prompt again or dispatch its saved signature.
 | 2 | Invalid arguments/policy/event, too large, permission denied, invalid signer response |
 | 1 | Storage/I/O, missing/existing/corrupt job, not due/expired/cancelled, interrupted, already attempted/consumed, nonaccepted run |
 
-Denied signer reply is exit 2/`permission-denied`; unavailable or empty EOF is
-exit 1/`signer-unavailable`; deadline is exit 1/`signer-timeout`. Late stop, expiry
-or permission change after saved ACK preserves that evidence but prevents success
-or further dispatch. Cleanup failure retains precedence. No hardware/NIP-46 signer,
-public-network or cross-platform guarantee.
+Late stop, expiry or policy change preserves saved ACK evidence but prevents
+success or further dispatch. Cleanup failure takes precedence. For signer errors,
+see [host protocol](schedule-host.md#pipe-protocol).
