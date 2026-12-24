@@ -122,7 +122,9 @@ public-network, Windows, IPv6, power-loss or performance guarantees.
 
 ## SDK replay
 
-Each Rust suite emits `SDK_SUITE NAME` before its test output. Keep names unique and stable across SDK revisions. Preserve the full log, including ignored tests. Applecider's paired replay compares test names and outcomes within each suite. Record retries and any manual correction separately from the final passing attempt. For measured tasks, use the [shared closeout procedure](https://github.com/jodobear/rustic-applesauce/blob/master/docs/TESTING.md#tool-checks-and-task-measurements) with project `kili`. Keep records private.
+Use reviewed code only: replay executes consumer code with access to local
+sources. Keep revisions, argv, environment and full suite results privately.
+Record failed attempts separately; a retry never erases a failure.
 
 Commit CLI changes first. The [runner](../dev/check-sdk) archives CLI HEAD and a
 local SDK commit. Set `SDK_CANDIDATE` to the reviewed SDK's full SHA. Run the
@@ -133,35 +135,18 @@ dev/check-sdk ../rustic-applesauce 22872545f7f987000586c97e7a74effe40296c75
 dev/check-sdk ../rustic-applesauce "$SDK_CANDIDATE"
 ```
 
-The runner also accepts the exact pinned dependency shape with
-`features = ["nip19"]` and preserves it during archive path substitution. The
-default shape stays featureless and emits no feature receipt. Tooling support
-alone does not enable the feature in the application.
+| Requirement | Check |
+|---|---|
+| Source | Committed CLI HEAD and exact local SDK commit; archives only |
+| Dependency | Preserve pin shape and features; change only archived SDK dependency/lock entry |
+| Features | Enabled `nip19` requires actual archive identities, direct normal SDK edge and shared bech32 dependency |
+| Receipt | `SDK_NIP19` retains full Cargo resolve; paired replay compares graphs and lock |
+| Cache | Fetch crates for selected Cargo target before offline replay |
+| Isolation | Rust 1.100.1, two jobs, separate temporary target under `$HOME/.cache/tmp` |
+| Results | Stable unique `SDK_SUITE` names, same test names/outcomes per pair, nonzero passes per suite |
+| Gates | All normal suites and fresh default-image G4; mock controls cannot prove compatibility |
 
-For the enabled shape, locked offline Cargo metadata must identify the actual
-Kili and SDK archives, a direct normal SDK edge, SDK features exactly `["nip19"]`,
-and the same unique normal bech32 dependency for both packages. After validation,
-`SDK_NIP19` carries Cargo's complete unchanged `resolve` object, including every
-node, feature, dependency kind and target. SDK pairing owns full comparison of
-both graphs and the committed lock. A receipt alone never passes replay: all
-normal suites, identities and G4 remain required. Run controls in ordinary and
-optimized Python modes.
-
-Use reviewed code only. Replay can access private sources. Save the command,
-printed revisions, environment and suite output privately before discarding logs.
-Mock controls and prebuilt relay checks cannot establish SDK compatibility.
-
-Replay changes only the archived dependency and lock entry. Locked offline
-`cargo pkgid` requires one SDK at the archived path. `cargo tree` checks the CLI
-root and direct normal SDK dependency, including version and path. Cache crates
-for Cargo's selected target (`build.target` or `CARGO_BUILD_TARGET`). Unused
-targets need no downloads.
-
-Each run uses Rust 1.100.1, two jobs and a separate target under
-`$HOME/.cache/tmp`. Temporary copies disappear on exit. Each suite needs a
-nonzero passing count. The runner selects suites, including relay library, serve process and binary tests,
-serial deferred-process tests and protected default-image G4 acceptance.
-Use command output for current counts.
+Temporary archives are removed on exit. Preserve output before cleanup.
 
 Run [mock controls](../dev/test-check-sdk.py) separately. No SDK checkout,
 build or network required.
@@ -171,14 +156,8 @@ python3 -B dev/test-check-sdk.py
 python3 -O -B dev/test-check-sdk.py
 ```
 
-[CI](../.github/workflows/checks.yml) runs both variants separately from native
-checks and G4. Fake Cargo and Git reject unexpected commands. Controls cover
-archive selection, command failures, artifact identity and layout, private temp
-roots, caller sentinel preservation and exact G4 results. Empty, failed and
-ignored-only suites must fail. Ignored helpers may accompany passing tests.
-
-Linux loopback results establish no proof, performance, public-network, Windows
-or IPv6 claim. Independent review and integration remain separate.
+CI runs both control modes separately from native and G4. Empty, failed or
+ignored-only suites refuse; ignored helpers may accompany passing tests.
 
 ## CLI and scripted relay
 
@@ -198,12 +177,9 @@ dev/check-publish --cli "$CLI_BIN" --cli-sha256 "$CLI_SHA" --embedded \
 To check another relay binary, replace `--embedded` with
 `--relay PATH --relay-sha256 SHA`. Both modes use the same checks.
 
-`dev/check-relay` checks trusted prebuilt CLI/relay handoff on owned IPv4 loopback
-peers. Uses Python 3 stdlib and explicit CLI/relay binaries. No builds,
-public relays or added packages. Supply trusted binaries and SHA256 digests.
-The `ordered_reads` scenario must match `relay/scenarios/read.json`
-with SHA256 `0fd30e130d2042691961a9f240eec6feab5ab70922eea06b91a2b26921925851`.
-Runner checks all hashes before starting either binary. Run the controls separately.
+Use trusted prebuilt binaries and SHA256 digests. The runner checks identities
+before launch. Use the committed `relay/scenarios/read.json`, not an edited copy.
+Python 3 standard library only; no builds or public contacts.
 
 ```sh
 export TMPDIR="$HOME/.cache/tmp" TMP="$HOME/.cache/tmp" TEMP="$HOME/.cache/tmp"
@@ -211,22 +187,14 @@ python3 -B dev/test-check-relay.py
 python3 -B dev/test-check-publish.py
 ```
 
-Use a new output directory for each run. Output must live below
-`$HOME/.cache/tmp`. Runner preserves process transcripts, argv, exit/cleanup
-status and `summary.json`. Stdout prints deterministic case summaries without
-ports, PIDs or timings. Add `--case interrupted` for focused disconnect replay;
-`--case empty` checks its nearest clean control. Full run includes exact ready
-URL handoff unchanged, repeated signed duplicates reduced to one event,
-cross-source duplicates, clean plus silent source with partial results,
-disconnect retaining its event and empty EOSE. Signed event fields and source
-lists must match exactly. Disconnect requires `failure`, never `closed`.
-The scripted relay cannot send CLOSED; native process tests cover actual CLOSED.
+| Requirement | Value |
+|---|---|
+| Output | New directory below `$HOME/.cache/tmp`; transcripts, argv, exits, cleanup and `summary.json` retained |
+| Focused case | `--case interrupted`; clean control `--case empty` |
+| Ready / CLI exit / relay stop | 4 s / 8 s / 3 s |
+| Stream cap | 1 MiB per stdout/stderr stream |
+| Success | Exact signed fields, sources and relay outcomes; relay exit 0, children reaped and listener refuses connection |
+| Failure | Deadline/output limit remains failed even if cleanup succeeds |
 
-Ready deadline is 4 seconds, CLI exit deadline 8 seconds, relay stop deadline
-3 seconds. Each stdout/stderr stream has a 1 MiB cap. Failed deadlines/output
-limits fail the case; cleanup still terminates and reaps children. Successful
-cleanup requires relay exit 0 and listener refusal after stop. Oracle controls
-reject wrong terminals, missing/changed events, missing reports, false clean
-results, wrong exits and unsafe URLs. Synthetic controls also check unchanged
-ready URL argv, output overflow and forced cleanup. These checks establish Linux
-loopback handoff only. They do not establish public-relay or cross-platform behavior.
+Scripted relay cannot emit CLOSED; native process tests cover it. These runners
+establish owned IPv4 loopback handoff, not public-network or cross-platform behavior.
