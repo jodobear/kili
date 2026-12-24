@@ -6,11 +6,12 @@ import copy
 from pathlib import Path
 import runpy
 import unittest
+from unittest.mock import patch
 
 from shared.passed_pr import decide, inventory
 from shared.scope import check_guidance, guidance, git
 from shared.test_passed_pr import BASE, COMPARE, HEAD, JOBS, MERGE, PULLS, RUNS, PassedPr, receipt
-from shared.test_scope import Guidance
+from shared import test_scope
 
 DEV = Path(__file__).resolve().parent
 POLICY = runpy.run_path(str(DEV / "passed-pr"))
@@ -73,8 +74,11 @@ class Kili(unittest.TestCase):
         jobs = [line[2:-1] for line in checks.split("jobs:\n", 1)[1].splitlines()
                 if line.startswith("  ") and not line.startswith("   ") and line.endswith(":")]
         self.assertCountEqual(jobs, ["guidance", "native", "g4", "gate-controls"])
+        expected = ("checks / native", "checks / g4", "checks / gate-controls")
+        self.assertEqual(CHECKS, expected)
+        self.assertEqual(POLICY["WORKFLOW"], "checks.yml")
         self.assertEqual(set(inventory(CHECKS, False)), {
-            "Select checks", "Look for a passing PR run", "CI result", "checks / Guidance", *CHECKS})
+            "Select checks", "Look for a passing PR run", "CI result", "checks / Guidance", *expected})
         self.assertIn("needs.plan.outputs.scope == 'guidance'", ci)
         self.assertIn('git checkout --detach "$BEFORE"', ci)
         self.assertIn('test "$CHECK_RESULT" = success', ci)
@@ -84,15 +88,24 @@ class Kili(unittest.TestCase):
             self.assertIn(command, checks)
 
 
-class KiliGuidance(Guidance):
+class KiliGuidance(test_scope.Guidance):
     def test_coordination_replay(self):
-        repo = DEV.parent
-        updated = (repo / "AGENTS.md").read_text()
-        start = updated.index("## Cross-project coordination")
-        end = updated.index("## Executable checks")
-        original = updated[:start] + updated[end:]
+        read_text = Path.read_text
+
+        def frozen_reads(path, *args, **kwargs):
+            if path == DEV.parent / "AGENTS.md":
+                raise AssertionError("coordination replay must not read the live guide")
+            return read_text(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", frozen_reads):
+            self.coordination_replay()
+
+    def coordination_replay(self):
+        fixture = DEV / "fixtures/coordination-57"
+        original = (fixture / "before.md").read_text()
+        updated = (fixture / "after.md").read_text()
         Path("docs").mkdir()
-        Path("docs/testing.md").write_text((repo / "docs/testing.md").read_text())
+        Path("docs/testing.md").write_text((fixture / "testing.md").read_text())
         self.guide.write_text(original)
         base = self.commit()
         self.guide.write_text(updated)
