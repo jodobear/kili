@@ -112,7 +112,7 @@ ignored-only suites must fail. Ignored helpers may accompany passing tests.
 Linux loopback results establish no proof, performance, public-network, Windows
 or IPv6 claim. Parent review and integration remain separate.
 
-## CLI and development relay
+## CLI and scripted relay
 
 Use `--embedded` to run both roles in separate processes from the same
 verified binary. The HTTP rejection control still uses its own helper.
@@ -127,7 +127,7 @@ dev/check-publish --cli "$CLI_BIN" --cli-sha256 "$CLI_SHA" --embedded \
   --out "$work/publish"
 ```
 
-To compare with the standalone relay, replace `--embedded` with
+To check another relay binary, replace `--embedded` with
 `--relay PATH --relay-sha256 SHA`. Both modes use the same checks.
 
 `dev/check-relay` checks trusted prebuilt CLI/relay handoff on owned IPv4 loopback
@@ -152,7 +152,7 @@ URL handoff unchanged, repeated signed duplicates reduced to one event,
 cross-source duplicates, clean plus silent source with partial results,
 disconnect retaining its event and empty EOSE. Signed event fields and source
 lists must match exactly. Disconnect requires `failure`, never `closed`.
-Development relay cannot script CLOSED; native process tests cover actual CLOSED.
+The scripted relay cannot send CLOSED; native process tests cover actual CLOSED.
 
 Ready deadline is 4 seconds, CLI exit deadline 8 seconds, relay stop deadline
 3 seconds. Each stdout/stderr stream has a 1 MiB cap. Failed deadlines/output
@@ -231,7 +231,7 @@ stdin delivery, short writes and write/flush/close errors. Existing
 `dev/check-relay` owns supervision; no second supervisor. Controls run in native
 CI without products or sockets. Keep signed event bytes and expected outcomes fixed.
 
-Run the [embedded publication check](#cli-and-development-relay) with a fresh
+Run the [embedded publication check](#cli-and-scripted-relay) with a fresh
 output directory. Runner verifies binary and pinned fixture hashes
 before startup. Cases cover acceptance/rejection/lost reply/silence,
 mixed destinations, HTTP rejection, input invalidity, total-input limits and

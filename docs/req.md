@@ -1,5 +1,8 @@
 # Finite req
 
+This page describes current behavior. `req` will change to match nak. See
+[command design](UX.md).
+
 For `req --live`, see [live contract](live-req.md). This page covers finite mode.
 
 ```text

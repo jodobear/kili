@@ -4,9 +4,9 @@
 
 ## [0.1.0]
 
-Use `kili` for the package and executable. Replace `applecider-cli` in scripts
-and update checks for the `kili:` diagnostic prefix. Existing JSONL results,
-scheduled jobs and version 1 store checkpoints keep their formats.
+Use `kili` for the package and executable. Diagnostics start with `kili:`.
+Existing JSONL results, scheduled jobs and version 1 store checkpoints keep
+their formats.
 
 - Use `id` to convert public keys and event IDs or inspect public pointers.
   Extended pointers accept up to 1023 encoded bytes and eight relay hints.

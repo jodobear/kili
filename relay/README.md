@@ -38,6 +38,5 @@ Script actions select replies. No general store, signing, public bind or TLS.
 Stop cancels outstanding timers. Exit 2 reports invalid input or relay failure.
 Run `cargo test --locked --lib --test serve_process` for parser and wire tests.
 
-Source and signed fixtures come from applecider-dev-relay at
-`4febec0c8a3a3873fe1f806eb388fc8142b3a820`. The read fixture comes from
-Applecider's `UNUSUAL_TAGS` at `abca682bb9deedab0e4b907c29dbcd75ecc7df1c`.
+The read fixture comes from Applecider's `UNUSUAL_TAGS` at
+`abca682bb9deedab0e4b907c29dbcd75ecc7df1c`.
