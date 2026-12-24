@@ -1,5 +1,8 @@
 # Kili
 
+A Nostr development tool for coding agents and people. It is a Rust port of
+[nak](https://github.com/fiatjaf/nak), in progress. See [where it is going](#direction).
+
 Finite/live verified Nostr requests and pre-signed event publication through public Applecider SDK APIs.
 Client commands use explicit loopback peers by default. [Scripted relay](relay/README.md) runs on localhost. `verify` works offline.
 
@@ -13,8 +16,7 @@ target/debug/kili req \
   --kind 1 --limit 20 --timeout-ms 1000 ws://127.0.0.1:7777/
 ```
 
-Upgrading from `applecider-cli`? Use `kili` in scripts, Cargo commands and binary paths.
-Diagnostics now start with `kili:`. JSONL, checkpoints and scheduled jobs keep their formats.
+Diagnostics start with `kili:`.
 
 Offline builds need cached dependencies. Initial cache setup: `cargo fetch --locked`.
 Example needs an independently started loopback Nostr relay.
@@ -89,9 +91,10 @@ Offline preparation: [public identifiers and unsigned drafts](docs/offline.md).
 and `count`, and current `profile` reads. These retain explicit relay grants,
 verification and per-source evidence.
 
-## Next
+## Direction
 
-Strict pointer lookup preview remains separate from identifier inspection.
-Track the provider contract in [Applecider #141](https://github.com/jodobear/applecider/issues/141).
-Adoption needs its own compatibility checks. [Release policy](docs/RELEASING.md)
-keeps local package preparation separate from publication.
+Kili should be the cheap, direct and predictable way to work with Nostr from a
+command line. It keeps nak's commands and changes them only for a reason. The
+commands above came first and will change to match. See
+[product direction](docs/PRODUCT.md), the [nak map](docs/NAK.md) and
+[command design](docs/UX.md).

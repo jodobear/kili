@@ -1,5 +1,7 @@
 # Working on Kili
 
+Kili is a Rust port of nak. Read [product direction](docs/PRODUCT.md), the [nak map](docs/NAK.md) and [command design](docs/UX.md) before changing a command. Other command docs describe current behavior, not decisions to preserve. Correct behavior that conflicts with the direction and update its contract and tests in the same change.
+
 Use Applecider's [incremental delivery](https://github.com/jodobear/rustic-applesauce/blob/master/docs/PRODUCT.md#incremental-delivery), [review](https://github.com/jodobear/rustic-applesauce/blob/master/CONTRIBUTING.md#review), [checks](https://github.com/jodobear/rustic-applesauce/blob/master/CONTRIBUTING.md#checks) and [evidence](https://github.com/jodobear/rustic-applesauce/blob/master/CONTRIBUTING.md#evidence-and-links) rules.
 
 Recurring-failure prevention ownership follows [Applecider's working rules](https://github.com/jodobear/rustic-applesauce/blob/master/AGENTS.md#while-working).
@@ -18,7 +20,7 @@ Preserve public communication privacy and tool approval requirements.
 
 ## Executable checks
 
-Use [executable behavior](https://github.com/jodobear/rustic-applesauce/blob/master/docs/TESTING.md#executable-behavior) for acceptance and independent expectations. Local process checks and case coverage live in [docs/testing.md](docs/testing.md). Trusted binary handoff, pinned scenario, argv/output and cleanup requirements live in [CLI and development relay](docs/testing.md#cli-and-development-relay).
+Use [executable behavior](https://github.com/jodobear/rustic-applesauce/blob/master/docs/TESTING.md#executable-behavior) for acceptance and independent expectations. Local process checks and case coverage live in [docs/testing.md](docs/testing.md). Trusted binary handoff, pinned scenario, argv/output and cleanup requirements live in [CLI and scripted relay](docs/testing.md#cli-and-scripted-relay).
 
 - Keep one writer per checkout and separate Cargo targets. Integrate only released commits; rerun affected cases after rebasing.
 
