@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check SDK and G4 gates with strict fake Cargo/Git. No builds or product runs."""
 import json
+import io
 import os
 from pathlib import Path
 import subprocess
@@ -184,7 +185,36 @@ else:
 
 
 
+def default_archive_bytes(name, data, manifest):
+    sdk = ('applecider = { git = "https://github.com/jodobear/rustic-applesauce", '
+           'rev = "'+PIN+'", features = ["nip19"] }').encode()
+    if sdk not in manifest.splitlines():
+        return data
+    if name == 'Cargo.toml':
+        return b'\n'.join(line.replace(b', features = ["nip19"]', b'')
+                          if line == sdk else line for line in data.split(b'\n'))
+    if name == 'Cargo.lock':
+        sections = data.split(b'[[package]]\n')
+        for i, section in enumerate(sections):
+            if section.startswith(b'name = "applecider"\n'):
+                sections[i] = section.replace(b' "bech32",\n', b'')
+        return b'[[package]]\n'.join(sections)
+    return data
+
+
 class ReplayControls(unittest.TestCase):
+    def test_default_normalization_preserves_other_lines(self):
+        sdk = ('applecider = { git = "https://github.com/jodobear/rustic-applesauce", '
+               'rev = "'+PIN+'", features = ["nip19"] }').encode()
+        other = b'other = { version = "1", features = ["nip19"] }\n'
+        manifest = other + sdk + b'\n# features = ["nip19"]\n'
+        expected = other + sdk.replace(b', features = ["nip19"]', b'') + b'\n# features = ["nip19"]\n'
+        self.assertEqual(default_archive_bytes('Cargo.toml',manifest,manifest),expected)
+        lock = b'[[package]]\nname = "applecider"\ndependencies = [\n "bech32",\n]\n[[package]]\nname = "other"\ndependencies = [\n "bech32",\n]\n'
+        self.assertEqual(default_archive_bytes('Cargo.lock',lock,manifest),lock.replace(b' "bech32",\n',b'',1))
+        self.assertEqual(default_archive_bytes('Cargo.toml',other,other),other)
+        self.assertEqual(default_archive_bytes('Cargo.lock',lock,other),lock)
+
     def test_each_suite_requires_nonzero_success(self):
         import hashlib
         fixtures = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
@@ -231,7 +261,12 @@ class ReplayControls(unittest.TestCase):
             with tarfile.open(work/'app.tar', 'w') as archive:
                 for path in sorted(ROOT.iterdir()):
                     if path.name not in {'.git', 'target', '__pycache__'}:
-                        archive.add(path, arcname=path.name)
+                        if path.name in {'Cargo.toml','Cargo.lock'}:
+                            data=path.read_bytes()
+                            data=default_archive_bytes(path.name,data,(ROOT/'Cargo.toml').read_bytes())
+                            member=archive.gettarinfo(path,arcname=path.name);member.size=len(data);archive.addfile(member,io.BytesIO(data))
+                        else:
+                            archive.add(path, arcname=path.name)
             with tarfile.open(work/'sdk.tar', 'w') as archive:
                 archive.add(sdk/'Cargo.toml', arcname='Cargo.toml')
             caller = work/'caller-target'
@@ -291,7 +326,6 @@ class ReplayControls(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, result.stdout+result.stderr)
                 self.assertIn('Unexpected '+{'cargo':'Cargo','git':'Git'}[tool]+' command', result.stderr.decode())
             # Precisely enabled shape, with the full raw graph retained.
-            import io
             feature_tar = work/'feature-app.tar'
             with tarfile.open(work/'app.tar') as source, tarfile.open(feature_tar,'w') as archive:
                 for member in source:

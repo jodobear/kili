@@ -109,3 +109,20 @@ credentials. Valid hints keep their original spelling, including an empty
 userinfo marker such as `wss://@relay.example/`. A hint grants no permission
 to contact a relay. Invalid input exits 2 with empty stdout. Output failure
 exits 1. Diagnostics go to stderr.
+
+## Offline lookup preview
+
+`kili id preview POINTER` accepts canonical lowercase `nevent` or `naddr`.
+It emits one JSONL row with `type: "lookup-preview"`, an exact `filter` object and
+ordered `relay_hints`. Repeated hints remain repeated. `nprofile` stays an
+inspection/encoding input, not a preview target.
+
+The SDK constructs the filter after Kili validates known fields, public keys,
+kinds 0..65535, URLs and existing limits: 1023 encoded bytes, 255 bytes per TLV
+field and eight hints. An empty address identifier emits `"#d":[""]` explicitly.
+Optional event author/kind constraints remain present. No fields are inferred.
+This is filter preparation, not event-match validation or a completeness claim.
+
+Preview ignores stdin, opens no relay and grants no permission from hints. It
+does not sign, fetch or write files. Invalid input exits 2 with empty stdout;
+output failure exits 1. Existing `id inspect` and encoders are unchanged.

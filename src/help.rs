@@ -243,6 +243,7 @@ const ID: &str = r#"Usage:
   kili id nprofile PUBKEY [--relay URL ...]
   kili id naddr IDENTIFIER --author HEX --kind N [--relay URL ...]
   kili id inspect CODE
+  kili id preview POINTER
 
 Inputs and limits:
   Legacy npub/note/hex: at most 128 bytes. No nsec or secret keys.
@@ -252,8 +253,13 @@ Inputs and limits:
   Public pointers: 1023 encoded bytes, 8 relay hints, 255 bytes per TLV field.
   Kinds 0..=65535. Inspection preserves TLV field values in any valid order.
   Relay hints are data only, never contact permission. No network operations.
+  preview takes exactly one pointer, no flags or relay grants. Use kili id --help.
+  preview accepts nevent/naddr and emits {"type":"lookup-preview","filter":{...},"relay_hints":[...]}.
+  The filter preserves every identity constraint, including an explicit empty #d.
+  Hints retain input order and repeats. No lookup, DNS, connection, signing or writes.
+  The preview grants no permission or completeness; it does not validate event matches.
   inspect emits a structured value; encoders emit a string value.
-  JSONL {"type":"identifier","format":"npub|note|hex|nevent|nprofile|naddr","value":"..."} on stdout.
+  Other id forms emit JSONL {"type":"identifier","format":"npub|note|hex|nevent|nprofile|naddr","value":"..."} on stdout.
 
 Examples:
   kili id npub 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798
