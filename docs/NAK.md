@@ -17,7 +17,7 @@ nak has 36 top-level commands.
 | nak | What it does | Kili today | Work |
 |---|---|---|---|
 | `req` | Build a filter, print it, or read from relays | **Different.** Needs one author, one kind, a limit and a timeout. Wraps events in records. | Accept nak's flags. Print plain events. `--live` becomes `--stream`. |
-| `event` | Build, sign, print and send any event | **Missing.** `draft` builds a few unsigned types. `publish` sends a signed event. | Add. Absorbs both. |
+| `event` | Build, sign, print and send any event | **Missing.** `draft` builds a few unsigned types. `publish` sends a signed event. | Add. Replaces today's `publish` and plain `draft`. |
 | `fetch` | Look up an nevent, naddr, nprofile, npub, NIP-05 name or web address | **Different.** Queries by author and kind. | Take nak's meaning. The old query moves to `req`. |
 | `filter` | Show events that match a filter | **Different.** Prints a filter. | Take nak's meaning. Printing is `req --bare`. |
 | `count` | Ask relays for a count (NIP-45) | **Different.** Downloads events and counts them. | Take nak's meaning. |
@@ -63,7 +63,7 @@ the first group is stable.
 | `--auth` | None | Match nak in step 8 |
 | `--search` | None | Refuse until Applecider supports it |
 | `--confirm`, `--nevent`, `--pow`, `--no-sign` | `draft` is always unsigned | Match nak |
-| `-h` adds an `h` tag filter. `--help` shows help. | `-h` shows the main help | Follow nak after a command name |
+| `-h` adds an `h` tag filter. `--help` shows help. | `-h` works only on its own and shows the main help | Follow nak after a command name |
 
 ## Recipes
 

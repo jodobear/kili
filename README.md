@@ -66,13 +66,13 @@ Limits today:
 
 | Step | Commands | Done when |
 |---|---|---|
-| 1. Basic reads (next) | `req`, `verify`, `--version` | nak's filter flags, `--bare` and relay addresses work. Output is plain events or `--json`, and pipes into `verify`. Errors and exit codes have their final form. |
+| 1. Basic reads (next) | `req`, `verify`, `--version` | nak's filter flags (except `--search`), `--bare` and relay addresses work. Larger messages wait for a total size limit in Applecider. Output is plain events or `--json`, and pipes into `verify`. Errors and exit codes have their final form. |
 | 2. Full reads | `req --stream`, `req --paginate`, `help` | Live reads work on any relay and keep checkpoints. `req` takes filters on stdin and dates in words. `kili help` covers shared subjects. |
 | 3. Write | `key`, `event` | You can create a key, sign, preview with `--dry-run` and send to a named relay. |
 | 4. Test locally | `serve` | You can start a relay, sign, send and read back with no network. |
 | First release | | You can install a prebuilt binary without Rust. |
 | 5. Inspect | `encode`, `decode`, `filter` | They accept and print what nak does. |
-| 6. Look up | `fetch`, `profile`, `relays`, `outbox list`, `relay`, `count` | An nevent or a name is enough to find an event or a user. `req` accepts names and `--outbox`. `count` needs Applecider support first. |
+| 6. Look up | `fetch`, `profile`, `relays`, `outbox list`, `relay`, `count` | An nevent or a name is enough to find an event or a user. `req` accepts names, and `req` and `event` accept `--outbox`. `count`, names and `relay` need Applecider support first. |
 | 7. Post | `publish` | You can post or reply from text, and Kili shows the relays it picks. |
 | 8. More of nak | Remote signers, relay login, encryption, sync | Someone needs them. See the [nak map](docs/NAK.md#next-group). |
 

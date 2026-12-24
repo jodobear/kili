@@ -80,6 +80,7 @@ $ echo $?
 - `req` and `fetch` wait for every relay, merge duplicates, then print newest
   first with ties by ID. The first line waits for the slowest relay, up to the
   time limit. `--stream` prints events as they arrive instead.
+  `--paginate` merges and sorts within each page.
 - `--json` lists relays in the order given and keys in a fixed order.
 - Kind names and defaults come from the binary. Kili never downloads them.
 - Commands that build events use the current time. `--ts` fixes it.
@@ -129,7 +130,7 @@ help is good.
 |---|---|---|
 | 0 | Every relay and input line succeeded. An empty result counts. | Continue |
 | 1 | The work failed. For a send, no relay accepted it and no result is unknown. | Read stderr |
-| 2 | Bad command or input. Nothing was contacted or sent. | Fix the command |
+| 2 | Bad command line. Nothing was contacted or sent. | Fix the command |
 | 3 | No relay could be reached, as in nak | Try other relays |
 | 5 | Incomplete. A relay or input line failed, or a send has an unknown result. Stdout is valid. | Use the output. Without `-q`, stderr names what failed. `--json` always lists each relay. Never rerun a send to find out. |
 
@@ -138,7 +139,7 @@ relay failed, with no output and no unknown send. Use 5 for anything in between.
 For input lines, use 1 when every line failed and 5 when only some did.
 
 nak also uses 4 for a bad relay address and 123 for a bad input line. Kili uses
-2 and 5. A partial read exits 0 in nak, so a script that uses `set -e` may stop
+2 for a bad address, and 1 or 5 for bad input lines. A partial read exits 0 in nak, so a script that uses `set -e` may stop
 where it did not before.
 
 ## Errors
