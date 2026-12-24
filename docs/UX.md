@@ -98,9 +98,8 @@ An agent pays for every byte it reads and every call it repeats.
 
 ## Keep it fast
 
-A slow tool breaks the edit and check loop. A release build of Kili read 20
-events from a local relay in 7 ms. nak took 147 ms, mostly spent starting up.
-Those are medians of 25 runs on one Linux machine, and Kili does less today.
+These are targets, not performance claims for the shipped binary. Measure
+startup, workload and cleanup together before publishing a comparison.
 
 - Keep a local read or send under 20 ms and an offline command under 10 ms.
 - Fail at once when a relay refuses the connection. Only silence waits.

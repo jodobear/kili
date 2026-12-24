@@ -65,5 +65,5 @@ or signer access. `req` requires bounded explicit author and kind filters; `publ
 pre-signed events only. Finite `req`, `fetch`, `count` and `profile` also accept an explicit
 `--public-read` WSS grant per destination. Live reads, publication and scheduling
 stay loopback-only. Verification remains offline.
-See [finite requests](req.md), [live requests](live-req.md), [publication](publish.md)
+See [finite requests](finite-reads.md), [live requests](live-req.md), [publication](publish.md)
 and [Linux scheduling, including sign-later](schedule.md) before adapting scripts.

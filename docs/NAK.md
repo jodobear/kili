@@ -109,26 +109,12 @@ Each row started from a case we ran. Keep the list short.
 | Start `serve` from a script | Prints the address to stderr | Print the address on stdout once it accepts connections |
 | `--no-verify` | Skips signature checks | Refuse. Kili always verifies. |
 
-## SDK capability snapshot
+## SDK dependencies
 
-This table records the earlier `a9af85d` investigation. The application now pins
-`22872545f7f987000586c97e7a74effe40296c75` with `nip19`; the shared CI tooling has
-its own revision. Recheck a missing capability against the application pin before
-planning its implementation.
+Check the application pin and enabled features in [Cargo.toml](../Cargo.toml)
+before implementing a command. Protocol operations shared by applications belong
+in Applecider; CLI spelling and presentation belong in Kili. Track a missing SDK
+operation in its owning repository and link it from the command's issue.
 
-| Need | Historical state at `a9af85d` |
-|---|---|
-| Read and send on any relay address | Available through `WebSocketRelayFactory` |
-| Optional and repeated filter fields | Available, except NIP-50 `search` |
-| Send without automatic retry, with per-relay results | Available |
-| Choose relays from a NIP-65 list | Available from stored events. Fetching the list is up to the caller. |
-| Ask for a count | Checks the count payload. Cannot send the request or receive the reply. |
-| Limit a read by total size | Missing. Limits the number of events only. |
-| Keep discovered relays to public addresses | Available for reads from `wss://host/`. Missing for ports, paths and sends. |
-| Look up a NIP-05 name or a relay document (NIP-11) | Missing |
-| Log in to a relay (NIP-42) | Missing |
-| Sync with negentropy (NIP-77) | Missing |
-
-Signing, key encryption, proof of work and message encryption come from the
-`nostr` crate Kili already uses, with more of its features enabled. Raise an
-Applecider issue when a Kili step reaches one of the missing rows.
+Keep this map focused on compatibility. Historical trials and superseded SDK
+capability inventories remain in Git history.
