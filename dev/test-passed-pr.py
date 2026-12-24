@@ -72,6 +72,21 @@ class PassedPr(unittest.TestCase):
                 self.data[self.jobs] = {"total_count": len(jobs), "jobs": jobs}
                 self.assertFalse(self.passed())
 
+    def test_each_parallel_check_must_succeed(self):
+        checks = [{"name": "checks / " + name, "conclusion": "success"}
+                  for name in ["native", "g4", "gate-controls"]]
+        self.data[self.jobs] = {"total_count": 4, "jobs": [self.lookup, *checks]}
+        self.assertTrue(self.passed())
+        for index in range(len(checks)):
+            for status in ["failure", "skipped", "cancelled", None]:
+                with self.subTest(job=checks[index]["name"], status=status):
+                    data = copy.deepcopy(self.data)
+                    data[self.jobs]["jobs"][index + 1]["conclusion"] = status
+                    self.assertFalse(self.passed(data))
+        data = copy.deepcopy(self.data)
+        data[self.files] = {"files": [{"filename": ".github/workflows/checks.yml"}]}
+        self.assertFalse(self.passed(data))
+
     def test_incomplete_job_page_is_not_proof(self):
         self.data[self.jobs]["total_count"] += 1
         self.assertFalse(self.passed())
