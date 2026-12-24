@@ -14,6 +14,7 @@ from shared.test_passed_pr import BASE, COMPARE, HEAD, JOBS, MERGE, PULLS, RUNS,
 from shared import test_scope
 
 DEV = Path(__file__).resolve().parent
+FROZEN_FIXTURES = DEV / "test-passed-pr-fixtures/coordination-57"
 POLICY = runpy.run_path(str(DEV / "passed-pr"))
 CHECKS = POLICY["CHECKS"]
 
@@ -40,6 +41,21 @@ class Kili(unittest.TestCase):
             data = copy.deepcopy(self.data)
             data[COMPARE]["files"][0]["filename"] = path
             self.assertFalse(self.passed(data))
+
+    def test_guidance_fixtures_force_full_reuse(self):
+        fixtures = sorted(FROZEN_FIXTURES.glob("*.md"))
+        self.assertEqual({p.name for p in fixtures}, {"before.md", "after.md", "testing.md"})
+        for path in fixtures:
+            name = str(path.relative_to(DEV.parent))
+            for change in (
+                {"status": "modified", "filename": name},
+                {"status": "renamed", "filename": "moved.md", "previous_filename": name},
+                {"status": "renamed", "filename": name, "previous_filename": "moved.md"},
+            ):
+                with self.subTest(change=change):
+                    data = copy.deepcopy(self.data)
+                    data[COMPARE]["files"][0].update(change)
+                    self.assertFalse(self.passed(data))
 
     def test_only_planned_jobs_may_be_skipped(self):
         for job in self.data[JOBS]["jobs"]:
@@ -101,7 +117,7 @@ class KiliGuidance(test_scope.Guidance):
             self.coordination_replay()
 
     def coordination_replay(self):
-        fixture = DEV / "fixtures/coordination-57"
+        fixture = FROZEN_FIXTURES
         original = (fixture / "before.md").read_text()
         updated = (fixture / "after.md").read_text()
         Path("docs").mkdir()
