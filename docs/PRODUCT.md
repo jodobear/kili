@@ -54,7 +54,9 @@ When the two conflict, keep the shared default and add a flag for the other.
 
 The first commands gave Applecider a real consumer. They were not a decision
 about the final interface. Change them where they break the rules above. There
-is no published release, so no aliases or migration period are needed.
+is no published release, so no aliases or migration period are needed. Remove an
+old command when `req` or `event` replaces it. Its name returns only with nak's
+meaning.
 
 | Keep | Change |
 |---|---|
@@ -101,17 +103,15 @@ and scripted `serve` have no nak equivalent and stay.
 
 ## Order of work
 
-Each step is useful alone and ships with its recipes as tests. After step 4 a
-developer can work entirely offline.
+The [roadmap](../README.md#roadmap) lists the steps. They follow one idea: finish
+the loop of reading, signing, sending and testing before anything else.
 
-1. **Read.** `req` with nak's flags, relay addresses, output and piping.
-2. **Inspect.** `encode`, `decode`, `verify` and `filter`.
-3. **Write.** `key` and `event`: build, sign, dry-run and send to named relays.
-4. **Test locally.** A plain in-memory `serve`, and `count`.
-5. **Look up.** `fetch`, `profile`, `relays`, `outbox` and `relay`.
-6. **Post.** `publish`, with replies and relay selection.
-7. **Next group.** Remote signers, relay login, encryption, sync and the rest of
-   the [nak map](NAK.md#commands).
+- `req` comes first because the other commands reuse its flags, errors and output.
+- `key`, `event` and `serve` come next. A developer can then work offline.
+- The first release follows, so nobody has to build Kili to use it.
+- `verify` and `id` already work, so matching nak's names there can wait.
+- `count` waits for Applecider to send the request.
+- `schedule` gets no new features before the first release.
 
-Public behavior that other applications need belongs in Applecider. Kili owns
-flags, output, relay choice and key input.
+[Architecture](ARCHITECTURE.md) says what belongs in Applecider and what belongs
+in Kili.

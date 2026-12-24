@@ -96,7 +96,10 @@ Each row started from a case we ran. Keep the list short.
 | Send to two relays, one refuses the connection | Logs the refusal while connecting, sends to the other and exits 0 | Report a result for each relay and exit 5 |
 | Relay receives an event but never answers | Says `failed: publish: context deadline exceeded` | Say the result is unknown. Do not suggest resending. |
 | Sign with no key given | Uses a key derived from the machine | Refuse, and show how to supply or generate a key |
+| `event A` with no content | Signs and sends "hello from the nostr army knife" | Refuse a kind 1 event with no content |
+| `event -c hi` while stdin is open but empty | Waits with no message. We stopped it after 4 seconds. | Say on stderr that it is waiting for input |
 | `count -k 1 A` in a script | Prints the count to stderr. Stdout is empty. | Print the count on stdout |
+| Read a 70 kB event and a small one | Prints both | Print both. Today Kili loses both, because it stops at 64 KiB. |
 | Mistyped flag | Prints the full help on stdout, 4.9 kB for `req` | Print one line and a suggestion on stderr. Exit 2. |
 | `-k note` | Picks a close match that can change between runs. We got 11111. | Accept exact names only. List close matches. |
 | Start `serve` from a script | Prints the address to stderr | Print the address on stdout once it accepts connections |
