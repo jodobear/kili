@@ -17,7 +17,7 @@ nak has 36 top-level commands.
 | nak | What it does | Kili today | Work |
 |---|---|---|---|
 | `req` | Build a filter, print it, or read from relays | **Different.** Needs one author, one kind, a limit and a timeout. Wraps events in records. | Accept nak's flags. Print plain events. `--live` becomes `--stream`. |
-| `event` | Build, sign, print and send any event | **Missing.** `draft` builds a few unsigned types. `publish` sends a signed event. | Add. Absorbs both. |
+| `event` | Build, sign, print and send any event | **Missing.** `draft` builds a few unsigned types. `publish` sends a signed event. | Add. Replaces today's `publish` and plain `draft`. |
 | `fetch` | Look up an nevent, naddr, nprofile, npub, NIP-05 name or web address | **Different.** Queries by author and kind. | Take nak's meaning. The old query moves to `req`. |
 | `filter` | Show events that match a filter | **Different.** Prints a filter. | Take nak's meaning. Printing is `req --bare`. |
 | `count` | Ask relays for a count (NIP-45) | **Different.** Downloads events and counts them. | Take nak's meaning. |
@@ -54,15 +54,16 @@ the first group is stable.
 | `-a`, `-k`, `-i`, `-t`, `-e`, `-p`, `-d`, `-h`, repeated | `--author`, `--kind`, and one `--tag NAME VALUE` except on `req` | Match nak, including `-t name=value` |
 | `-l` applies to each relay | `--limit` is required and applies to the total | Match nak, then merge duplicates |
 | `-s`, `-u` | Dates only on some commands, seconds only. | Match nak, including dates such as `2 hours ago` |
-| Public keys as hex, npub, nprofile or NIP-05 | Lowercase hex only | Match nak |
+| Public keys as hex, npub, nprofile or NIP-05 | Lowercase hex only | Match nak. NIP-05 names come in step 6. |
 | `nos.lol`, `localhost:10547`, any path or port | `ws://127.0.0.1:PORT/`, or `--public-read wss://host/` | Match nak |
 | Filter or partial event on stdin | Not accepted | Match nak |
 | `--stream`, `--bare`, `--paginate`, `--outbox` | `--live` only | Match nak |
 | `--jq`, `--jq-raw`, `--references` | Not accepted | Later. `jq` works on plain output. |
-| `--sec`, `NOSTR_SECRET_KEY`, ncryptsec, bunker URL | None | Match nak, except for the default key |
-| `--auth` | None | Match nak |
+| `--sec`, `NOSTR_SECRET_KEY`, ncryptsec, bunker URL | None | Match nak, except for the default key. Bunker URLs come in step 8. |
+| `--auth` | None | Match nak in step 8 |
+| `--search` | None | Refuse until Applecider supports it |
 | `--confirm`, `--nevent`, `--pow`, `--no-sign` | `draft` is always unsigned | Match nak |
-| `-h` adds an `h` tag filter. `--help` shows help. | `-h` shows the main help | Follow nak after a command name |
+| `-h` adds an `h` tag filter. `--help` shows help. | `-h` works only on its own and shows the main help | Follow nak after a command name |
 
 ## Recipes
 
@@ -70,7 +71,7 @@ These come from nak's README. "Today" is the closest Kili command.
 
 | Task | nak | Kili today |
 |---|---|---|
-| Read a hashtag from three relays | `req -k 1 -t t=gm -l 2 A B C` | Not possible without an author |
+| Read a hashtag from three relays | `req -k 1 -t t=gm -l 2 A B C` | `fetch --tag t gm`, but only with an author |
 | Print note text | `req ... \| jq .content` | `req ... \| jq 'select(.type=="event").event.content'` |
 | Find an event by ID | `req -i ID A` | Not possible |
 | Look up an nevent | `fetch nevent1...` | `id preview` prints the filter, but no command accepts it |
@@ -96,7 +97,10 @@ Each row started from a case we ran. Keep the list short.
 | Send to two relays, one refuses the connection | Logs the refusal while connecting, sends to the other and exits 0 | Report a result for each relay and exit 5 |
 | Relay receives an event but never answers | Says `failed: publish: context deadline exceeded` | Say the result is unknown. Do not suggest resending. |
 | Sign with no key given | Uses a key derived from the machine | Refuse, and show how to supply or generate a key |
+| `event A` with no content | Signs and sends "hello from the nostr army knife" | Refuse a kind 1 event with no content |
+| `event -c hi` while stdin is open but empty | Waits with no message. We stopped it after 4 seconds. | Say on stderr that it is waiting for input |
 | `count -k 1 A` in a script | Prints the count to stderr. Stdout is empty. | Print the count on stdout |
+| Read a 70 kB event and a small one | Prints both | Print both. Today Kili loses both, because it stops at 64 KiB. |
 | Mistyped flag | Prints the full help on stdout, 4.9 kB for `req` | Print one line and a suggestion on stderr. Exit 2. |
 | `-k note` | Picks a close match that can change between runs. We got 11111. | Accept exact names only. List close matches. |
 | Start `serve` from a script | Prints the address to stderr | Print the address on stdout once it accepts connections |
@@ -111,6 +115,9 @@ Each row started from a case we ran. Keep the list short.
 | Send without automatic retry, with per-relay results | Available |
 | Choose relays from a NIP-65 list | Available from stored events. Fetching the list is up to the caller. |
 | Ask for a count | Checks the count payload. Cannot send the request or receive the reply. |
+| Limit a read by total size | Missing. Limits the number of events only. |
+| Keep discovered relays to public addresses | Available for reads from `wss://host/`. Missing for ports, paths and sends. |
+| Look up a NIP-05 name or a relay document (NIP-11) | Missing |
 | Log in to a relay (NIP-42) | Missing |
 | Sync with negentropy (NIP-77) | Missing |
 

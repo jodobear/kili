@@ -44,7 +44,10 @@ two relays can print 10 events.
   addresses. A trailing slash never matters.
 - Accept Unix seconds or a date in words.
 - Take the same thing as an argument or on stdin.
-- Default to a 10 second limit per relay. `--timeout 30s` changes it. `--stream`
+- If stdin is open but empty after one second, say on stderr that Kili is waiting
+  for input and how to skip it. nak waits with no message, which looks like a hang
+  when a script or an agent leaves stdin open.
+- Default to a 5 second limit per relay. `--timeout 30s` changes it. `--stream`
   has no limit once stored events have arrived.
 
 ## Output
@@ -67,7 +70,7 @@ $ kili req -k 1 -l 2 nos.lol slow.example
 {"id":"...","pubkey":"...","created_at":1798121429,"kind":1,"tags":[],"content":"gm","sig":"..."}
 {"id":"...","pubkey":"...","created_at":1798121428,"kind":1,"tags":[],"content":"hello","sig":"..."}
 nos.lol: 2 events
-slow.example: timed out after 10s
+slow.example: timed out after 5s
 $ echo $?
 5
 ```
@@ -77,6 +80,7 @@ $ echo $?
 - `req` and `fetch` wait for every relay, merge duplicates, then print newest
   first with ties by ID. The first line waits for the slowest relay, up to the
   time limit. `--stream` prints events as they arrive instead.
+  `--paginate` merges and sorts within each page.
 - `--json` lists relays in the order given and keys in a fixed order.
 - Kind names and defaults come from the binary. Kili never downloads them.
 - Commands that build events use the current time. `--ts` fixes it.
@@ -126,12 +130,16 @@ help is good.
 |---|---|---|
 | 0 | Every relay and input line succeeded. An empty result counts. | Continue |
 | 1 | The work failed. For a send, no relay accepted it and no result is unknown. | Read stderr |
-| 2 | Bad command or input. Nothing was contacted or sent. | Fix the command |
+| 2 | Bad command line. Nothing was contacted or sent. | Fix the command |
 | 3 | No relay could be reached, as in nak | Try other relays |
-| 5 | Incomplete. A relay or input line failed, or a send has an unknown result. Stdout is valid. | Use the output. Stderr names what failed. Never rerun a send to find out. |
+| 5 | Incomplete. A relay or input line failed, or a send has an unknown result. Stdout is valid. | Use the output. Without `-q`, stderr names what failed. `--json` always lists each relay. Never rerun a send to find out. |
+
+Use 3 when no relay could be reached. Use 1 when Kili reached a relay but every
+relay failed, with no output and no unknown send. Use 5 for anything in between.
+For input lines, use 1 when every line failed and 5 when only some did.
 
 nak also uses 4 for a bad relay address and 123 for a bad input line. Kili uses
-2 and 5. A partial read exits 0 in nak, so a script that uses `set -e` may stop
+2 for a bad address, and 1 or 5 for bad input lines. A partial read exits 0 in nak, so a script that uses `set -e` may stop
 where it did not before.
 
 ## Errors
@@ -158,7 +166,7 @@ $ kili event --json -c hello nos.lol
 ```
 
 Errors go to stderr in both forms. Check the whole command line before contacting
-a relay, and report every mistake found, not only the first. `kili help errors`
+a relay, and report the first mistake. `kili help errors`
 lists the codes.
 
 ## Sending
@@ -178,11 +186,12 @@ relays and why each was chosen before sending.
 
 ## Keys
 
-Accept what nak accepts: `NOSTR_SECRET_KEY`, `--sec` with hex, nsec, ncryptsec
-or a bunker URL, and a password prompt. Differences from nak:
+Accept what nak accepts: `NOSTR_SECRET_KEY`, `--sec` with hex, nsec or
+ncryptsec, and a password prompt. Bunker URLs come with remote signers in step 8
+of the [roadmap](../README.md#roadmap). Differences from nak:
 
 - No default key.
-- Show the environment variable or a bunker first in help. A key passed with
+- Show the environment variable first in help. A key passed with
   `--sec` stays in shell history and is visible to other processes.
 - Never include a secret in an error, a report or a dry run.
 
@@ -201,7 +210,7 @@ or a bunker URL, and a password prompt. Differences from nak:
 2. Pipe the output into the next command.
 3. Repeat with one dead relay, one silent relay and one that rejects.
 4. Mistype a flag. Can you fix it from the message alone?
-5. Run without a terminal. Does it finish without waiting?
+5. Run without a terminal and with stdin closed. Does it finish without waiting?
 6. Run it 15 times against the same relays. Is the output identical?
 7. Count the commands and output bytes for the task. Did either grow?
 

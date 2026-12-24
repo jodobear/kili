@@ -1,100 +1,112 @@
 # Kili
 
-A Nostr development tool for coding agents and people. It is a Rust port of
-[nak](https://github.com/fiatjaf/nak), in progress. See [where it is going](#direction).
+A command-line tool for developing on Nostr, made for coding agents and people.
+It is a Rust port of [nak](https://github.com/fiatjaf/nak), in progress.
 
-Finite/live verified Nostr requests and pre-signed event publication through public Applecider SDK APIs.
-Client commands use explicit loopback peers by default. [Scripted relay](relay/README.md) runs on localhost. `verify` works offline.
+- Reads, checks and prepares events today. It cannot create keys or sign yet.
+- Prints JSON on stdout and diagnostics on stderr.
+- Verifies every event it reads.
+- Reports what happened at each relay.
+
+## Try it
+
+There is no published release. Build it with Rust 1.100.1:
 
 ```sh
-cargo build --locked --offline
+cargo build --locked
 target/debug/kili --help
-target/debug/kili serve --help
-target/debug/kili req --help
-target/debug/kili req \
-  --author 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798 \
-  --kind 1 --limit 20 --timeout-ms 1000 ws://127.0.0.1:7777/
 ```
 
-Diagnostics start with `kili:`.
-
-Offline builds need cached dependencies. Initial cache setup: `cargo fetch --locked`.
-Example needs an independently started loopback Nostr relay.
-Main help lists commands. Use parent help for modes such as `id inspect`,
-`req --live` and `schedule run`: `kili id --help`, `kili req --help` and
-`kili schedule --help`. Typed drafts and thread inspection also have scoped
-help, such as `kili draft reply --help` and `kili thread inspect --help`.
-Help exits without reading stdin or contacting a relay. Examples use caller-supplied signed files and explicit owned loopback peers.
-
-For a finite public read, replace every positional URL with a separate
-`--public-read wss://host.name/` pair. Choose your own relays. They see your IP
-and filter. Only finite `req`, `fetch`, `count` and `profile` accept this option.
-Live reads, publishing and scheduling stay loopback only.
-
-## Available on the default branch
-
-Supply your own signed event file for an offline check:
+Start the scripted test relay and copy the `url` it prints. It runs until you
+type `stop` or close its stdin:
 
 ```sh
-kili verify < signed-event.json
+target/debug/kili serve --scenario relay/scenarios/read.json
 ```
 
-Verification sends nothing. It exits after EOF; Ctrl-C stops it. For network
-reads, supply a timeout and each approved relay. Author queries require an
-author, kind and limit. `fetch --replies-to` takes a root ID and limit instead.
-`profile` takes an author and rejects `--limit`. The relay sees your IP and
-filter. Check exit status as well as JSONL results.
-These are default-branch capabilities, not a claim of a published release.
+Read from it in a second terminal. Put the copied address in `URL`:
 
-| Capability | Available now | Boundary and contract |
+```sh
+target/debug/kili req \
+  --author 385c3a6ec0b9d57a4330dbd6284989be5bd00e41c535f9ca39b6ae7c521b81cd \
+  --kind 1 --limit 10 --timeout-ms 3000 "$URL"
+```
+
+## What works
+
+| Task | Status | Today | Planned |
+|---|---|---|---|
+| Read events | Partial | [`req`](docs/req.md) for one author and one kind. [`fetch`](docs/finite-reads.md) adds dates, one tag and replies to a note. | Any nak filter |
+| Watch new events | Partial | [`req --live`](docs/live-req.md), local relays only | `req --stream` on any relay |
+| Verify events | Works | [`verify`](docs/verify.md) | Silent when valid, as in nak |
+| Convert identifiers | Works | [`id`](docs/offline.md#public-pointers) for public ones | `encode` and `decode` |
+| Filter events | Partial | [`filter`](docs/finite-reads.md) prints a filter | `filter` matches events, `req --bare` prints |
+| Count events | Partial | [`count`](docs/finite-reads.md) downloads, then counts | Ask the relay for the count |
+| Show a profile | Partial | [`profile`](docs/finite-reads.md) by hex key, as a signed event | Names and readable output |
+| Look up an nevent or a name | Not yet | `id preview` prints the filter for an nevent or naddr | `fetch` with nak's meaning |
+| Create keys and sign | Not yet | [`draft`](docs/offline.md) prepares unsigned events | `key` and `event` |
+| Send events | Partial | [`publish`](docs/publish.md) for signed events, local relays only | `event` to any relay |
+| Run a test relay | Partial | [`serve --scenario`](relay/README.md) replays a script | `serve` stores events in memory |
+| Find a user's relays | Not yet | | `relays`, `outbox list` and `relay` |
+| Check a reply thread | Works | [`thread inspect`](docs/offline.md#replies-and-thread-inspection), offline | Stays |
+| Schedule a send | Works | [`schedule`](docs/schedule.md) on Linux, local relays only. Each run needs fresh authorization. | Stays |
+
+Limits today:
+
+- Name 1 to 8 relays per command. Kili has no default relays.
+- Local relays need a full address such as `ws://127.0.0.1:7777/`.
+- Public relays need `--public-read wss://host.name/`, and only for `req`,
+  `fetch`, `count` and `profile`. The relay sees your IP address and filter.
+- Exit 0 means complete, 1 means failed or partial, and 2 means bad input.
+  `serve` also exits 2 when the relay fails.
+- If a send has an `unknown` result, the relay may have the event. Do not
+  resend it automatically.
+
+## Roadmap
+
+| Step | Commands | Done when |
 |---|---|---|
-| Public read | Finite `req`, `fetch`, `count`, `profile` | One explicit WSS grant per destination; no AUTH or retries. [Reads](docs/req.md#public-reads) |
-| Partial read | Verified events and ordered relay evidence | Keep verified rows; incomplete sources or retention uncertainty force exit 1. [Finite results](docs/finite-reads.md) |
-| Offline | `verify`, `id`, `filter`, unsigned `draft`, `thread inspect` | No relay or signing. Pointer hints grant no access. [Offline commands](docs/offline.md), [verification](docs/verify.md) |
-| Loopback only | Live reads and opt-in checkpoints | Restored data grants no connection. [Live reads](docs/live-req.md) |
-| Loopback only | Pre-signed publication and Linux scheduled jobs | Fresh exact host authorization; uncertain sends never justify automatic replay. [Publication](docs/publish.md), [host contract](docs/schedule-host.md) |
-| Loopback only | Scripted relay via `serve --scenario PATH` | Owned test peers, bounded scenarios. [Relay](relay/README.md) |
-| Unsupported | Public publication, key custody and implicit routing | Public read grants never authorize these actions. |
+| 1. Basic reads (next) | `req`, `verify`, `--version` | nak's filter flags (except `--search`), `--bare` and relay addresses work. Larger messages wait for a total size limit in Applecider. Output is plain events or `--json`, and pipes into `verify`. Errors and exit codes have their final form. |
+| 2. Full reads | `req --stream`, `req --paginate`, `help` | Live reads work on any relay and keep checkpoints. `req` takes filters on stdin and dates in words. `kili help` covers shared subjects. |
+| 3. Write | `key`, `event` | You can create a key, sign, preview with `--dry-run` and send to a named relay. |
+| 4. Test locally | `serve` | You can start a relay, sign, send and read back with no network. |
+| First release | | You can install a prebuilt binary without Rust. |
+| 5. Inspect | `encode`, `decode`, `filter` | They accept and print what nak does. |
+| 6. Look up | `fetch`, `profile`, `relays`, `outbox list`, `relay`, `count` | An nevent or a name is enough to find an event or a user. `req` accepts names, and `req` and `event` accept `--outbox`. `count`, names and `relay` need Applecider support first. |
+| 7. Post | `publish` | You can post or reply from text, and Kili shows the relays it picks. |
+| 8. More of nak | Remote signers, relay login, encryption, sync | Someone needs them. See the [nak map](docs/NAK.md#next-group). |
 
-[Checks](docs/testing.md) covers executable regressions and SDK replay.
-[Development rules](AGENTS.md).
+For every step:
 
-Use `kili draft reply --help` for marked replies, reactions and reposts.
-Supply signed files and an explicit author and timestamp. Reply drafts name the
-root and immediate parent. Only explicit mentions and those authors receive
-notification tags.
+- Ship help, tests and the matching [nak recipes](docs/NAK.md#recipes).
+- Give a new agent only `kili --help` and a task. Fix what it guesses wrong.
+- Remove the commands it replaces, as listed below. A nak name returns only with
+  nak's meaning.
 
-Use [`fetch --replies-to`](docs/finite-reads.md) to retrieve verified notes
-that reference a root across authors. A parent's marked root is a signed claim.
-Use `kili thread inspect --help` to check parent chains offline. Missing parents
-remain unresolved.
+| Step | Removes | Use instead |
+|---|---|---|
+| 1 | Today's `fetch`, `filter` and `count` | `req`, `req --bare`, and `req` piped to `wc -l` |
+| 2 | `req --live` | `req --stream` |
+| 3 | Today's `publish`, and `draft` for plain events | `event`, and `event --no-sign` |
+| 5 | `id`, except `id preview` | `encode` and `decode` |
+| 6 | `id preview` | `fetch` |
+| 7 | `draft reply`, `draft reaction` and `draft repost` | `publish` and `event` |
 
-Typed drafts check the 65536-byte signed EVENT budget before output. Scheduling
-also limits stdin to 65536 bytes. Escaped control characters can make a JSONL
-draft exceed the input limit even if the signed frame would fit.
+Releases before 1.0 can change commands. The release notes list each change.
 
-Linux [scheduled publication](docs/schedule.md) supports explicit create/show/cancel/run
-with durable private storage. Jobs contain a verified pre-signed event or an unsigned
-intent created with `--mode sign-later`. Stored intent grants no execution permission.
-Each run requires a fresh exact ID and complete ordered grant for 1 to 8 stored
-loopback destinations. Sign-later also requires the
-expected public key, fresh correlation and private host pipes. The host must
-independently authorize intent and destinations before supplying a signed response.
-Copying stored values into argv grants no permission. The CLI never signs or
-launches a signer. No daemon, retries or resumed destination suffix.
+`schedule` stays as it is until the first release.
 
-Release policy, candidate workflow and publication setup: [Releases](docs/RELEASING.md).
+## Documentation
 
-Offline preparation: [public identifiers and unsigned drafts](docs/offline.md).
+| Page | Use it for |
+|---|---|
+| [Product direction](docs/PRODUCT.md) | Who Kili is for and the rules it follows |
+| [nak map](docs/NAK.md) | Every nak command and flag compared with Kili |
+| [Command design](docs/UX.md) | Target output, errors, help and exit codes |
+| [Architecture](docs/ARCHITECTURE.md) | How Kili is built and what is changing |
+| [Checks](docs/testing.md) | Running the tests |
+| [Releases](docs/RELEASING.md) | Building and publishing a release |
+| [Working on Kili](AGENTS.md) | Rules for contributors |
 
-[Finite selections](docs/finite-reads.md) covers offline `filter`, bounded `fetch`
-and `count`, and current `profile` reads. These retain explicit relay grants,
-verification and per-source evidence.
-
-## Direction
-
-Kili should be the cheap, direct and predictable way to work with Nostr from a
-command line. It will keep nak's commands and change them only for a reason. The
-commands above came first and will change to match. See
-[product direction](docs/PRODUCT.md), the [nak map](docs/NAK.md) and
-[command design](docs/UX.md).
+The command pages linked under [What works](#what-works) describe current
+behavior. Each changes with its command.
