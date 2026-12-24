@@ -16,7 +16,7 @@ names, invalid UTF-8, trailing values and invalid ID/signature fail before conta
 Applecider verifies ID/signature. CLI never signs or changes signed field values.
 
 `--timeout-ms` required exactly once, decimal 1..=60000. Options may appear
-between destinations. Same [req URL policy](req.md) applies: 1..=8 distinct
+between destinations. Same [req URL policy](finite-reads.md) applies: 1..=8 distinct
 canonical loopback URLs with explicit port, `ws://127.0.0.1:PORT/` or
 `ws://[::1]:PORT/`. Leading decimal zeroes accepted; port 80 canonicalizes away.
 No DNS, TLS, credentials, paths beyond root, queries, fragments or redirects.

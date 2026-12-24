@@ -51,36 +51,12 @@ When the two conflict, keep the shared default and add a flag for the other.
    command names it. The clock also checks incoming event timestamps and scheduled execution
    windows. Offline drafts use caller-supplied timestamps.
 
-## Where the current commands stand
+## Command compatibility
 
-The first commands gave Applecider a real consumer. They were not a decision
-about the final interface. Change them where they break the rules above. There
-is no published release, so no aliases or migration period are needed. Releases
-before 1.0 can still change commands and must say so in their notes. Remove an
-old command when `req` or `event` replaces it. Its name returns only with nak's
-meaning.
-
-| Keep | Change |
-|---|---|
-| Event verification and per-relay results | Required author, kind, limit and timeout on every read |
-| Accepted, rejected, unsent and unknown sends | `fetch`, `filter`, `count` and `publish` meaning something else than in nak |
-| Scheduled jobs that need fresh authorization for each run and never resend an uncertain event | `--public-read` before every public relay |
-| Offline thread checks and saved reads | Loopback-only sending and no signing |
-| Scripted relay for replaying failures | No plain relay to test against |
-
-Move the kept parts under nak's names where one exists. `schedule`, `thread`
-and scripted `serve` have no nak equivalent and stay.
-
-## Planned differences from nak
-
-- An exit code that separates complete, partial and failed work.
-- `--json` on every command, with a record per relay and one error format.
-- Help that covers the whole tool, with every example tested.
-- `--dry-run` on anything that sends. It prints the event and the relays.
-- Scheduled sends, offline thread checks, resumable live reads and a relay that
-  replays failures from a script.
-
-[Command design](UX.md) has the details.
+The [README](../README.md#what-works) describes shipped commands. The
+[nak map](NAK.md) records compatibility differences; [command design](UX.md)
+defines the target. A familiar nak spelling must retain its meaning or refuse
+explicitly. Planned behavior is not a claim about the current binary.
 
 ## Not goals
 
@@ -89,24 +65,11 @@ and scripted `serve` have no nak equivalent and stay.
 - A feed reader. That is [Pipsqueak](https://github.com/jodobear/pipsqueak).
 - Our own cryptography. Use maintained libraries and existing signers.
 
-## How we know it works
+## Acceptance
 
-- The [nak recipes](NAK.md#recipes) run unchanged with `kili` in place of `nak`.
-  Any exception appears in the list of differences.
-- An agent given only `kili --help` completes a read, a signed send and a
-  recovery from one dead relay without a wrong guess.
-- A nak user completes the same tasks without opening the docs.
-- Fifteen identical reads from the same two relays print identical output.
-- A developer can start a relay, sign, send, read back and check an event with no
-  network, no key of their own and no other tool.
-- We record commands, output bytes and wrong guesses for each trial task. A change
-  that raises them needs a reason.
-- Every failure case in the nak map has a test that runs the real binary.
+Test the matching nak recipe, pipes, partial failures and cleanup through the real
+binary. Give fresh developers only published help and record their first wrong
+turn. Keep performance claims tied to a workload and measured revision.
 
-## Order of work
-
-Follow the [roadmap](../README.md#roadmap) for acceptance and command replacements.
-Finish reads, signing, sending and local testing before later integrations.
-Keep scheduled authorization and uncertain-send behavior intact during migration.
-
+The [roadmap](../README.md#roadmap) owns sequencing and exclusions.
 [Architecture](ARCHITECTURE.md) assigns implementation ownership.

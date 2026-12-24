@@ -36,7 +36,7 @@ target/debug/kili req \
 
 | Task | Status | Today | Planned |
 |---|---|---|---|
-| Read events | Partial | [`req`](docs/req.md) for one author and one kind. [`fetch`](docs/finite-reads.md) adds dates, one tag and replies to a note. | Any nak filter |
+| Read events | Partial | [`req`](docs/finite-reads.md) for one author and one kind. [`fetch`](docs/finite-reads.md) adds dates, one tag and replies to a note. | Any nak filter |
 | Watch new events | Partial | [`req --live`](docs/live-req.md), local relays only | `req --stream` on any relay |
 | Verify events | Works | [`verify`](docs/verify.md) | Silent when valid, as in nak |
 | Convert identifiers | Works | [`id`](docs/offline.md#public-pointers) for public ones | `encode` and `decode` |
