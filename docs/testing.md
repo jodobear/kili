@@ -11,11 +11,31 @@ cargo build --locked --offline
 ```
 
 Run focused checks locally and record revisions and results in the PR
-for independent review. [CI](../.github/workflows/ci.yml) runs the full
-[checks](../.github/workflows/checks.yml) on every PR. Require them to pass on
-the PR head before merging. After a merge, master repeats them unless its files
-match a PR head that already passed. Dependency and workflow changes always run
-in full, and so do release candidates.
+for independent review. [CI](../.github/workflows/ci.yml) selects Guidance only
+for regular prose edits to root AGENTS.md under trusted base rules. Guidance
+checks references without executing contributor commands. Mixed edits, examples,
+unknown input and missing planner output require the full
+[checks](../.github/workflows/checks.yml). Native, fresh G4 and gate controls remain
+separate. Require the complete CI result on the PR head before merging.
+Master reuses only the latest complete passing PR attempt with the same tested
+merge tree, base, head and job inventory. Dependency, workflow and CI-tooling
+changes always run in full on PR and master, as do release candidates.
+
+The CI helpers in dev/shared are generated from an immutable Applecider tooling
+revision, independent of the SDK pin. Offline drift and adapter controls:
+
+```sh
+python3 -IB dev/shared/pin.py
+python3 -B dev/test-passed-pr.py
+python3 -OB dev/test-passed-pr.py
+```
+
+Use a reviewed Applecider checkout's dev/export-shared with the full tooling
+revision and this checkout's root to update or roll back. Repeat with --check
+for independent source comparison. Commit generated files together. Preserve
+local edits before recovering from a refused update. CI uses committed copies
+without fetching tooling or requiring a sibling checkout.
+
 Set `CARGO_BUILD_JOBS=2` to cap compiler jobs.
 Keep each checkout's `CARGO_TARGET_DIR` separate.
 
